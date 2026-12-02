@@ -2,6 +2,16 @@
 
 The section of each version is what the app's update window shows.
 
+## 1.0.9
+
+小版本：升级内置 MyGo 框架至 0.11.1，界面响应更稳，编辑器、表格展示与自动更新更可靠。/ A small release: updates the built-in MyGo framework to 0.11.1 for steadier UI updates, better editor and Markdown rendering, and more reliable self-updates.
+
+### 🔧 其他 / Other
+
+- MyGo Go 框架升级至 0.11.1：原生界面按节点身份复用与刷新，焦点框滚动联动，未聚焦列表采用柔和灰底高亮，禁用控件悬停也能显示提示 / Updates the MyGo Go framework to 0.11.1: steadier UI updates, focus rings scroll into view, unfocused lists use a neutral selection fill, and disabled controls keep showing tooltips on hover
+- 内置编辑器与更新日志阅读改进：编辑器按文件原有缩进推断制表与空格且不受注释干扰，支持列表与引用回车续行及多光标粘贴；更新日志支持渲染 Markdown 表格 / Editor and release-notes improvements: indentation detection ignores comments, Markdown lists and quotes continue on Enter, multi-cursor paste works, and release notes now render Markdown tables
+- 桌面端体验与自动更新加固：macOS 托盘弹窗跟随系统外观并避免二次启动竞态，支持可变字体字重；更新器数值化比较任意长版本号并避免覆盖无法读取的状态文件 / Desktop and updater hardening: macOS tray popovers follow appearance and avoid second-instance launch races, variable font weights apply correctly, and the updater compares multi-digit versions numerically without overwriting unreadable state files
+
 ## 1.0.8
 
 小版本：订阅可以从二维码图片或剪贴板导入，分享链接支持更多协议，无法识别的链接会单独提示，由分享链接生成的配置按系统地区决定直连。/ A small release: import a profile from a QR code image or the clipboard, share links in more protocols, a note for the links that cannot be read, and configurations made from share links follow the system's region.
