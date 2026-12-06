@@ -18,32 +18,63 @@ import (
 	"github.com/mygo-clash/mygo-clash/internal/coremgr"
 )
 
+type paintKey struct {
+	ok       bool
+	variant  art.Variant
+	speedOn  bool
+	upRate   string
+	downRate string
+}
+
 // trayUI is the tray icon and its menu.
 type trayUI struct {
-	a    *App
-	tray *mygo.Tray
+	a       *App
+	tray    *mygo.Tray
+	setIcon func([]byte, bool) error
 
-	mu        sync.Mutex
-	variant   art.Variant
-	menuKey   string // the state the menu was built from
-	node      string // leafNode when the menu was built
-	menu      *mygo.Menu
-	timer     *time.Timer
-	speedStop func()
-	speedOn   bool            // the traffic shows beside the icon
-	up, down  int64           // the traffic it shows
-	core      coreapi.Traffic // the core's last traffic, and when it came
-	coreAt    time.Time
-	sys       struct{ up, down int64 } // the machine's, from the interface counters
-	lastClick time.Time
+	mu           sync.Mutex
+	variant      art.Variant
+	wantSys      bool
+	wantTun      bool
+	menuKey      string // the state the menu was built from
+	menuAttached bool
+	node         string // leafNode when the menu was built
+	menu         *mygo.Menu
+	timer        *time.Timer
+	painting     bool
+	paintDirty   bool
+	paintedKey   paintKey
+	iconCache    map[art.Variant][]byte
+
+	speedStop     func()
+	speedOn       bool            // the traffic shows beside the icon
+	speedPrimed   bool            // waits for the first startup rate sample before painting speed
+	up, down      int64           // the traffic it shows
+	core          coreapi.Traffic // the core's last traffic, and when it came
+	coreAt        time.Time
+	coreLive      bool // core reported > 0 since takeover turned on
+	coreNonZero   coreapi.Traffic
+	coreNonZeroAt time.Time
+	sys           struct{ up, down int64 } // the machine's, from the interface counters
+	takeover      bool
+	takeoverAt    time.Time
+	offAt         time.Time
+	lastClick     time.Time
+
+	nowFn        func() time.Time
+	countersFn   func() (map[string]ifBytes, error)
+	primeDelay   time.Duration
+	samplePeriod time.Duration
 }
 
 var template = runtime.GOOS == "darwin"
 
 func newTrayUI(a *App) *trayUI {
 	t := &trayUI{a: a, variant: -1}
+	initial := art.Tray(trayPx(), art.Off, template)
+	t.iconCache = map[art.Variant][]byte{art.Off: initial}
 	tray, err := mygo.NewTray(mygo.TrayOptions{
-		Icon:           art.Tray(trayPx(), art.Off, template),
+		Icon:           initial,
 		IconIsTemplate: template,
 		ToolTip:        a.name,
 	})
@@ -52,6 +83,7 @@ func newTrayUI(a *App) *trayUI {
 		return t
 	}
 	t.tray = tray
+	t.setIcon = tray.SetIcon
 	tray.OnClick(func() {
 		// Windows: a double click opens the main window, whatever a
 		// single click does; the first click has already done that.
@@ -114,35 +146,50 @@ func (t *trayUI) popup() {
 	t.tray.SetMenu(nil)
 }
 
+func variantFor(sys, tun bool) art.Variant {
+	switch {
+	case tun:
+		return art.Tun
+	case sys:
+		return art.SystemProxy
+	default:
+		return art.Off
+	}
+}
+
 // refresh updates the icon and the tooltip from the state.
 func (t *trayUI) refresh() {
-	if t == nil || t.tray == nil {
+	if t == nil || (t.tray == nil && t.setIcon == nil) {
 		return
 	}
 	s := t.a.snapshot()
-	v := art.Off
-	switch {
-	case s.Tun:
-		v = art.Tun
-	case s.SystemProxy:
-		v = art.SystemProxy
-	}
+	sys, tun := s.SystemProxy, s.Tun
 	key := menuKey(s)
 	t.mu.Lock()
+	if t.a != nil {
+		if t.a.sysApplying.Load() > 0 {
+			sys = t.wantSys
+		}
+		if t.a.tunApplying.Load() > 0 {
+			tun = t.wantTun
+		}
+	}
+	v := variantFor(sys, tun)
 	changed := v != t.variant
 	t.variant = v
 	stale := key != t.menuKey
+	node := t.node
 	t.mu.Unlock()
-	if stale {
+	if t.tray != nil && stale {
 		t.rebuild()
 	}
 	if changed {
-		t.paint()
+		t.schedulePaint()
 	}
-	t.mu.Lock()
-	node := t.node
-	t.mu.Unlock()
-	t.tray.SetToolTip(toolTip(statusLine(t.a, s, node)))
+	t.refreshSpeed()
+	if t.tray != nil {
+		t.tray.SetToolTip(toolTip(statusLine(t.a, s, node)))
+	}
 }
 
 // menuKey is the part of the state the menu shows, outside the settings.
@@ -265,11 +312,17 @@ func (t *trayUI) build() {
 	menu := mygo.NewMenu(items)
 	t.mu.Lock()
 	t.menu = menu
-	t.mu.Unlock()
 	if st.TrayClick == "menu" {
+		t.menuAttached = true
+		t.mu.Unlock()
 		t.tray.SetMenu(menu)
 	} else {
-		t.tray.SetMenu(nil)
+		wasAttached := t.menuAttached
+		t.menuAttached = false
+		t.mu.Unlock()
+		if wasAttached {
+			t.tray.SetMenu(nil)
+		}
 	}
 	t.refresh()
 }
@@ -417,56 +470,126 @@ func (t *trayUI) exitNode(id string) {
 // traffic and the tunnel's overhead to what the user turned the proxy on to
 // watch. Both sources are kept current all the while and the choice is made
 // at every reading, so that a switch never passes through zero.
+func (t *trayUI) now() time.Time {
+	if t.nowFn != nil {
+		return t.nowFn()
+	}
+	return time.Now()
+}
+
+func (t *trayUI) counters() (map[string]ifBytes, error) {
+	if t.countersFn != nil {
+		return t.countersFn()
+	}
+	return ifCounters()
+}
+
 func (t *trayUI) speed(on bool) {
-	if t == nil || t.tray == nil || runtime.GOOS != "darwin" {
+	if t == nil || (t.tray == nil && t.setIcon == nil) || (runtime.GOOS != "darwin" && t.setIcon == nil) {
 		return
 	}
 	t.mu.Lock()
-	defer t.mu.Unlock()
 	if !on {
 		if t.speedStop != nil {
 			t.speedStop()
-			t.speedStop, t.speedOn = nil, false
-			go t.paint()
+			t.speedStop, t.speedOn, t.speedPrimed = nil, false, false
+			t.mu.Unlock()
+			t.schedulePaint()
+			return
 		}
+		t.mu.Unlock()
 		return
 	}
 	if t.speedStop != nil {
+		t.mu.Unlock()
 		return
 	}
-	ch, unsub := t.a.traffic.Subscribe()
+	var ch <-chan coreapi.Traffic
+	unsub := func() {}
+	if t.a != nil && t.a.traffic != nil {
+		ch, unsub = t.a.traffic.Subscribe()
+	}
 	done := make(chan struct{})
 	var once sync.Once
 	t.speedStop = func() { once.Do(func() { close(done); unsub() }) }
 	t.speedOn = true
+	t.speedPrimed = false
 	t.core, t.coreAt = coreapi.Traffic{}, time.Time{}
-	go t.paint()
+	t.coreLive = false
+	t.coreNonZero, t.coreNonZeroAt = coreapi.Traffic{}, time.Time{}
+	t.sys.up, t.sys.down = 0, 0
+	s := t.a.snapshot()
+	takeover := s.Core.Status == coremgr.StatusRunning && (s.SystemProxy || s.Tun)
+	t.takeover = takeover
+	if takeover {
+		t.takeoverAt = t.now()
+	} else {
+		t.offAt = time.Time{}
+	}
+	primeDelay := t.primeDelay
+	if primeDelay <= 0 {
+		primeDelay = 250 * time.Millisecond
+	}
+	samplePeriod := t.samplePeriod
+	if samplePeriod <= 0 {
+		samplePeriod = time.Second
+	}
+	t.mu.Unlock()
+
+	if ch != nil {
+		go func() {
+			for tr := range ch {
+				ts := t.now()
+				t.mu.Lock()
+				t.core, t.coreAt = tr, ts
+				if tr.Up > 0 || tr.Down > 0 {
+					t.coreLive = true
+					t.coreNonZero, t.coreNonZeroAt = tr, ts
+					t.speedPrimed = true
+				}
+				t.mu.Unlock()
+				t.refreshSpeed()
+			}
+		}()
+	}
 	go func() {
-		for tr := range ch {
-			t.mu.Lock()
-			t.core, t.coreAt = tr, time.Now()
-			t.mu.Unlock()
+		// Take an immediate baseline sample and paint the first real rate after
+		// primeDelay so startup never flashes 0 B/s for two seconds.
+		var meter netRate
+		if base, err := t.counters(); err == nil {
+			meter.Update(t.now(), base)
+		}
+		sample := func() {
+			if cur, err := t.counters(); err == nil {
+				ts := t.now()
+				up, down := meter.Update(ts, cur)
+				t.mu.Lock()
+				t.sys.up, t.sys.down = up, down
+				t.speedPrimed = true
+				t.mu.Unlock()
+			} else {
+				t.mu.Lock()
+				t.speedPrimed = true
+				t.mu.Unlock()
+			}
 			t.refreshSpeed()
 		}
-	}()
-	go func() {
-		var meter netRate
-		tick := time.NewTicker(time.Second)
+		prime := time.NewTimer(primeDelay)
+		select {
+		case <-done:
+			prime.Stop()
+			return
+		case <-prime.C:
+			sample()
+		}
+		tick := time.NewTicker(samplePeriod)
 		defer tick.Stop()
 		for {
 			select {
 			case <-done:
 				return
-			case now := <-tick.C:
-				cur, err := ifCounters()
-				if err != nil {
-					continue
-				}
-				up, down := meter.Update(now, cur)
-				t.mu.Lock()
-				t.sys.up, t.sys.down = up, down
-				t.mu.Unlock()
-				t.refreshSpeed()
+			case <-tick.C:
+				sample()
 			}
 		}
 	}()
@@ -475,61 +598,178 @@ func (t *trayUI) speed(on bool) {
 // refreshSpeed picks the source of the rate and repaints if the text
 // changed.
 func (t *trayUI) refreshSpeed() {
-	st := t.a.settings.Get()
-	takeover := st.SystemProxy.Enabled || st.Tun.Enabled
+	if t == nil {
+		return
+	}
+	s := t.a.snapshot()
+	takeover := s.Core.Status == coremgr.StatusRunning && (s.SystemProxy || s.Tun)
+	now := t.now()
 	t.mu.Lock()
 	if !t.speedOn {
 		t.mu.Unlock()
 		return
 	}
-	up, down := t.sys.up, t.sys.down
-	if takeover && time.Since(t.coreAt) < 3*time.Second {
-		up, down = t.core.Up, t.core.Down
+	if takeover != t.takeover {
+		t.takeover = takeover
+		if takeover {
+			t.takeoverAt = now
+			t.coreLive = false
+		} else {
+			t.offAt = now
+			t.coreLive = false
+		}
 	}
-	same := trayRate(up) == trayRate(t.up) && trayRate(down) == trayRate(t.down)
+	if !t.speedPrimed {
+		t.mu.Unlock()
+		return
+	}
+	up, down := t.chooseRateLocked(now, takeover)
+	same := t.paintedKey.ok && t.paintedKey.speedOn && !t.painting && trayRate(up) == trayRate(t.up) && trayRate(down) == trayRate(t.down)
 	t.up, t.down = up, down
 	t.mu.Unlock()
 	if !same {
-		t.paint()
+		t.schedulePaint()
 	}
+}
+
+func (t *trayUI) chooseRateLocked(now time.Time, takeover bool) (int64, int64) {
+	if takeover && !t.coreAt.IsZero() && now.Sub(t.coreAt) < 3*time.Second {
+		if t.core.Up > 0 || t.core.Down > 0 {
+			t.coreLive = true
+			return t.core.Up, t.core.Down
+		}
+		// Keep showing physical rate briefly right after enabling takeover until
+		// proxied connections open and /traffic carries non-zero flow.
+		if !t.coreLive && !t.takeoverAt.IsZero() && now.Sub(t.takeoverAt) < 4*time.Second && (t.sys.up > 0 || t.sys.down > 0) {
+			return t.sys.up, t.sys.down
+		}
+		return t.core.Up, t.core.Down
+	}
+	if !takeover && !t.offAt.IsZero() && now.Sub(t.offAt) < 2*time.Second &&
+		t.sys.up == 0 && t.sys.down == 0 &&
+		!t.coreNonZeroAt.IsZero() && now.Sub(t.coreNonZeroAt) < 3*time.Second {
+		return t.coreNonZero.Up, t.coreNonZero.Down
+	}
+	return t.sys.up, t.sys.down
 }
 
 // expect shows the icon of what the settings just turned on or off,
 // before the system proxy or the core has followed.
 func (t *trayUI) expect(st config.Settings) {
-	if t == nil || t.tray == nil {
+	if t == nil {
 		return
 	}
-	v := art.Off
-	switch {
-	case st.Tun.Enabled:
-		v = art.Tun
-	case st.SystemProxy.Enabled:
-		v = art.SystemProxy
+	tun := st.Tun.Enabled
+	if t.a != nil {
+		tun = tun && t.a.snapshot().TunAvailable
 	}
+	t.expectSwitch(st.SystemProxy.Enabled, tun)
+}
+
+// expectSwitch updates the expected proxy/TUN icon immediately before
+// settings persistence or system apply completes.
+func (t *trayUI) expectSwitch(sys, tun bool) {
+	if t == nil || (t.tray == nil && t.setIcon == nil) {
+		return
+	}
+	v := variantFor(sys, tun)
 	t.mu.Lock()
+	t.wantSys, t.wantTun = sys, tun
 	changed := v != t.variant
 	t.variant = v
 	t.mu.Unlock()
 	if changed {
-		go t.paint()
+		t.schedulePaint()
 	}
 }
 
-// paint draws the icon of the state, with the traffic beside it when it
-// shows.
-func (t *trayUI) paint() {
-	t.mu.Lock()
-	v, on, up, down := t.variant, t.speedOn, t.up, t.down
-	t.mu.Unlock()
+func (t *trayUI) currentPaintKeyLocked() paintKey {
+	v := t.variant
 	if v < 0 {
 		v = art.Off
 	}
-	icon := art.Tray(trayPx(), v, template)
-	if on {
-		icon = speedIcon(icon, up, down, v == art.Off)
+	showSpeed := t.speedOn && t.speedPrimed
+	k := paintKey{
+		ok:      true,
+		variant: v,
+		speedOn: showSpeed,
 	}
-	_ = t.tray.SetIcon(icon, template)
+	if showSpeed {
+		k.upRate = trayRate(t.up)
+		k.downRate = trayRate(t.down)
+	}
+	return k
+}
+
+func (t *trayUI) baseIcon(v art.Variant) []byte {
+	t.mu.Lock()
+	if img, ok := t.iconCache[v]; ok {
+		t.mu.Unlock()
+		return img
+	}
+	t.mu.Unlock()
+	img := art.Tray(trayPx(), v, template)
+	t.mu.Lock()
+	if t.iconCache == nil {
+		t.iconCache = make(map[art.Variant][]byte, 3)
+	}
+	t.iconCache[v] = img
+	t.mu.Unlock()
+	return img
+}
+
+// schedulePaint coalesces icon redraws onto a single painter goroutine so
+// SetIcon calls never run out of order or duplicate unchanged frames.
+func (t *trayUI) schedulePaint() {
+	if t == nil || (t.tray == nil && t.setIcon == nil) {
+		return
+	}
+	t.mu.Lock()
+	key := t.currentPaintKeyLocked()
+	if !t.painting && key == t.paintedKey {
+		t.mu.Unlock()
+		return
+	}
+	t.paintDirty = true
+	if t.painting {
+		t.mu.Unlock()
+		return
+	}
+	t.painting = true
+	t.mu.Unlock()
+	go t.paintLoop()
+}
+
+func (t *trayUI) paintLoop() {
+	for {
+		t.mu.Lock()
+		if !t.paintDirty {
+			t.painting = false
+			t.mu.Unlock()
+			return
+		}
+		t.paintDirty = false
+		key := t.currentPaintKeyLocked()
+		if key == t.paintedKey {
+			t.mu.Unlock()
+			continue
+		}
+		up, down := t.up, t.down
+		setIcon := t.setIcon
+		t.mu.Unlock()
+
+		icon := t.baseIcon(key.variant)
+		if key.speedOn {
+			icon = speedIcon(icon, up, down, key.variant == art.Off)
+		}
+		if setIcon != nil {
+			_ = setIcon(icon, template)
+		}
+
+		t.mu.Lock()
+		t.paintedKey = key
+		t.mu.Unlock()
+	}
 }
 
 // shortRate formats bytes per second in at most 5 characters.

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -46,6 +47,62 @@ type quickPanel struct {
 	profiles ProfilesView
 	height   int       // the content's height, fitted to what shows
 	hiddenAt time.Time // when the panel hid, to tell a click on the icon that closed it
+
+	sysSw panelSwitch
+	tunSw panelSwitch
+}
+
+// panelSwitch coalesces rapid UI clicks for one toggle onto a single ordered
+// worker so intermediate clicks apply in order without stale load snapshots
+// overwriting optimistic UI state.
+type panelSwitch struct {
+	mu      sync.Mutex
+	seq     uint64
+	want    bool
+	running bool
+}
+
+func (q *panelSwitch) busy() bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.running
+}
+
+func (q *panelSwitch) trigger(want bool, onStart func(), apply func(bool), onFinish func()) {
+	q.mu.Lock()
+	q.seq++
+	seq := q.seq
+	q.want = want
+	alreadyRunning := q.running
+	if !alreadyRunning {
+		q.running = true
+	}
+	q.mu.Unlock()
+	if alreadyRunning {
+		return
+	}
+	if onStart != nil {
+		onStart()
+	}
+	go func() {
+		defer func() {
+			if onFinish != nil {
+				onFinish()
+			}
+		}()
+		for {
+			apply(want)
+			q.mu.Lock()
+			if q.seq == seq {
+				q.running = false
+				q.mu.Unlock()
+				return
+			}
+			seq = q.seq
+			want = q.want
+			q.mu.Unlock()
+		}
+	}()
 }
 
 const (
@@ -175,14 +232,39 @@ func (p *quickPanel) place(win *mygo.Window) {
 
 // load reads the app's state into the panel's.
 func (p *quickPanel) load(win *mygo.Window) {
+	if win == nil {
+		return
+	}
 	st, state, ts, pv := p.a.settings.Get(), p.a.snapshot(), p.a.ts.current(), p.a.profilesView()
 	win.Update(func() {
 		p.st, p.state, p.ts = st, state, ts
 		p.selected = slices.Index([]string{"rule", "global", "direct"}, st.Clash.Mode)
-		p.sysOn, p.tunOn = st.SystemProxy.Enabled, st.Tun.Enabled && state.TunAvailable
+		if !p.sysSw.busy() {
+			p.sysOn = st.SystemProxy.Enabled && state.SystemProxyError == ""
+		}
+		if !p.tunSw.busy() {
+			p.tunOn = st.Tun.Enabled && state.TunAvailable
+		}
 		p.profiles, p.profile = pv, state.ProfileName
 		p.fit(win)
 	})
+}
+
+func (p *quickPanel) switchTile(c *ui.Context, want bool, sw *panelSwitch, applying *atomic.Int32, apply func(string, bool)) {
+	c.Invalidate()
+	p.a.tray.expectSwitch(p.sysOn, p.tunOn)
+	sw.trigger(want,
+		func() { applying.Add(1) },
+		func(on bool) { apply("quick panel", on) },
+		func() {
+			if applying.Add(-1) == 0 && p.a.tray != nil {
+				p.a.tray.refresh()
+			}
+			if w := p.window(); w != nil {
+				p.load(w)
+			}
+		},
+	)
 }
 
 // invalidate redraws the panel with the app's state, when it shows.
@@ -536,7 +618,8 @@ func (p *quickPanel) view(c *ui.Context) {
 		// Switches.
 		ui.Row(c).Gap(8).Children(func() {
 			if tile("sys", iconGlobe, tr(a, "systemProxy"), onOff(p.sysOn), p.sysOn) {
-				go a.toggleSystemProxy("quick panel")
+				p.sysOn = !p.sysOn
+				p.switchTile(c, p.sysOn, &p.sysSw, &a.sysApplying, a.setSystemProxy)
 			}
 			tunSub := onOff(p.tunOn)
 			if !p.state.TunAvailable {
@@ -546,7 +629,8 @@ func (p *quickPanel) view(c *ui.Context) {
 				if !p.tunOn && !p.state.TunAvailable {
 					go a.installServiceForTun() // on once the service is in
 				} else {
-					go a.toggleTun("quick panel")
+					p.tunOn = !p.tunOn
+					p.switchTile(c, p.tunOn, &p.tunSw, &a.tunApplying, a.setTun)
 				}
 			}
 		})

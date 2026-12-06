@@ -296,8 +296,16 @@ func (s System) UninstallService(ctx context.Context) error {
 		return err
 	}
 	_, _, _ = s.a.settings.Update(func(st *config.Settings) { st.Tun.Enabled = false })
-	_ = SettingsEvent.Broadcast(s.a.settings.Get())
+	reverted := s.a.settings.Get()
+	_ = SettingsEvent.Broadcast(reverted)
 	s.a.main.refresh()
+	if s.a.panel != nil {
+		s.a.panel.invalidate()
+	}
+	if s.a.tray != nil {
+		s.a.tray.expect(reverted)
+		go s.a.tray.rebuild()
+	}
 	log.Printf("switch: TUN off (service uninstalled)")
 	s.a.checkService(ctx)
 	go s.a.startCore(context.Background())

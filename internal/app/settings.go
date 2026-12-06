@@ -52,15 +52,66 @@ func (a *App) settingsChanged(ctx context.Context, old, cur config.Settings) err
 	if old.Theme != cur.Theme {
 		a.applyTheme(cur)
 	}
-	// The icon turns as the switch does; the state corrects it if the
-	// system proxy or TUN fails to follow.
-	if old.SystemProxy.Enabled != cur.SystemProxy.Enabled || old.Tun.Enabled != cur.Tun.Enabled {
-		a.tray.expect(cur)
-	}
 	if old.Language != cur.Language {
 		a.applyLocale(cur)
 	}
-	if old.OLED != cur.OLED && a.panel != nil {
+
+	// The core: how it runs, then what it runs. Check TUN service
+	// prerequisites before updating tray expectations or spawning work so an
+	// impossible switch never flickers.
+	needRestart := old.CoreMode != cur.CoreMode
+	if cur.Tun.Enabled && !old.Tun.Enabled && (a.core == nil || !a.core.State().Privileged) {
+		svc := a.snapshot().Service
+		if !svc.Usable() {
+			// TUN needs the service: undo the switch and say why. The
+			// pages, the tray and the hotkey install it first instead.
+			_, _, _ = a.settings.Update(func(s *config.Settings) { s.Tun.Enabled = false })
+			reverted := a.settings.Get()
+			_ = SettingsEvent.Broadcast(reverted)
+			a.main.refresh()
+			if a.panel != nil {
+				a.panel.invalidate()
+			}
+			if a.tray != nil {
+				a.tray.expect(reverted)
+				go a.tray.rebuild()
+			}
+			log.Printf("switch: TUN off again: the service is not usable")
+			if svc.Installed && svc.Outdated {
+				a.notify(Notice{Level: "warning", Message: tr(a, "serviceOutdated"), Action: "repair-service", Page: "settings/network"})
+				return errors.New(tr(a, "serviceOutdated"))
+			}
+			a.notify(Notice{Level: "warning", Message: tr(a, "tunNeedsService"), Action: "install-tun", Page: "settings/network"})
+			return errors.New(tr(a, "tunNeedsService"))
+		}
+		needRestart = true // move the core to the service
+	}
+
+	sysChange := changed(func(s config.Settings) any { return []any{s.SystemProxy, s.Clash.MixedPort} })
+	if sysChange {
+		a.sysApplying.Add(1)
+		defer func() {
+			if a.sysApplying.Add(-1) == 0 && a.tray != nil {
+				a.tray.refresh()
+			}
+		}()
+	}
+	tunChange := old.Tun.Enabled != cur.Tun.Enabled || needRestart
+	if tunChange {
+		a.tunApplying.Add(1)
+		defer func() {
+			if a.tunApplying.Add(-1) == 0 && a.tray != nil {
+				a.tray.refresh()
+			}
+		}()
+	}
+
+	// The icon turns as the switch does; the pending counters keep tray
+	// refreshes from reverting to stale AppState while applies are in flight.
+	if old.SystemProxy.Enabled != cur.SystemProxy.Enabled || old.Tun.Enabled != cur.Tun.Enabled {
+		a.tray.expect(cur)
+	}
+	if a.panel != nil && (old.OLED != cur.OLED || old.SystemProxy.Enabled != cur.SystemProxy.Enabled || old.Tun.Enabled != cur.Tun.Enabled || old.Clash.Mode != cur.Clash.Mode) {
 		a.panel.invalidate()
 	}
 	if changed(func(s config.Settings) any { return s.Hotkeys }) {
@@ -76,28 +127,20 @@ func (a *App) settingsChanged(ctx context.Context, old, cur config.Settings) err
 		a.tray.speed(cur.Tray.ShowSpeed)
 	}
 
-	// The core: how it runs, then what it runs.
-	needRestart := old.CoreMode != cur.CoreMode
-	if cur.Tun.Enabled && !old.Tun.Enabled && !a.core.State().Privileged {
-		svc := a.snapshot().Service
-		if !svc.Usable() {
-			// TUN needs the service: undo the switch and say why. The
-			// pages, the tray and the hotkey install it first instead.
-			_, _, _ = a.settings.Update(func(s *config.Settings) { s.Tun.Enabled = false })
-			_ = SettingsEvent.Broadcast(a.settings.Get())
-			a.main.refresh()
-			log.Printf("switch: TUN off again: the service is not usable")
-			if svc.Installed && svc.Outdated {
-				a.notify(Notice{Level: "warning", Message: tr(a, "serviceOutdated"), Action: "repair-service", Page: "settings/network"})
-				return errors.New(tr(a, "serviceOutdated"))
-			}
-			a.notify(Notice{Level: "warning", Message: tr(a, "tunNeedsService"), Action: "install-tun", Page: "settings/network"})
-			return errors.New(tr(a, "tunNeedsService"))
-		}
-		needRestart = true // move the core to the service
-	}
 	if needRestart {
-		go a.startCore(context.Background())
+		if tunChange {
+			a.tunApplying.Add(1)
+		}
+		go func() {
+			if tunChange {
+				defer func() {
+					if a.tunApplying.Add(-1) == 0 && a.tray != nil {
+						a.tray.refresh()
+					}
+				}()
+			}
+			a.startCore(context.Background())
+		}()
 	} else {
 		onlyMode := old.Clash.Mode != cur.Clash.Mode
 		structural := changed(func(s config.Settings) any {
@@ -180,12 +223,32 @@ func (a *App) setMode(source, mode string) {
 	}
 }
 
-// toggleSystemProxy turns the system proxy on or off, from source.
-func (a *App) toggleSystemProxy(source string) {
-	on := !a.settings.Get().SystemProxy.Enabled
-	if _, err := a.updateSettings(from(context.Background(), source), func(s *config.Settings) { s.SystemProxy.Enabled = on }); err != nil {
+// setSystemProxy sets the system proxy on or off, from source.
+func (a *App) setSystemProxy(source string, on bool) {
+	wasOn := a.settings.Get().SystemProxy.Enabled
+	cur, err := a.updateSettings(from(context.Background(), source), func(s *config.Settings) { s.SystemProxy.Enabled = on })
+	if err == nil && wasOn == on && a.snapshot().SystemProxyError != "" {
+		err = a.applySystemProxy(cur)
+	}
+	if err != nil {
 		a.notifyErr("settings/network", tr(a, "sysproxyFailed"), err)
 	}
+}
+
+// toggleSystemProxy turns the system proxy on or off, from source.
+func (a *App) toggleSystemProxy(source string) {
+	if _, err := a.updateSettings(from(context.Background(), source), func(s *config.Settings) { s.SystemProxy.Enabled = !s.SystemProxy.Enabled }); err != nil {
+		a.notifyErr("settings/network", tr(a, "sysproxyFailed"), err)
+	}
+}
+
+// setTun sets TUN on or off, from source.
+func (a *App) setTun(source string, on bool) {
+	if on && !a.snapshot().TunAvailable {
+		a.installServiceForTun()
+		return
+	}
+	_, _ = a.updateSettings(from(context.Background(), source), func(s *config.Settings) { s.Tun.Enabled = on })
 }
 
 // toggleTun turns TUN on or off, from source.
@@ -195,7 +258,7 @@ func (a *App) toggleTun(source string) {
 		a.installServiceForTun()
 		return
 	}
-	_, _ = a.updateSettings(from(context.Background(), source), func(s *config.Settings) { s.Tun.Enabled = on })
+	_, _ = a.updateSettings(from(context.Background(), source), func(s *config.Settings) { s.Tun.Enabled = !s.Tun.Enabled })
 }
 
 // installService installs, repairs or updates the service, asking for an
@@ -235,24 +298,75 @@ func (a *App) installServiceForTun() {
 	}
 }
 
+type sysProxySpec struct {
+	want          sysproxy.Proxy
+	pacScript     string
+	guard         bool
+	guardInterval int
+}
+
+func sysProxySpecEqual(a, b sysProxySpec) bool {
+	return a.want.Enabled == b.want.Enabled &&
+		a.want.Host == b.want.Host &&
+		a.want.Port == b.want.Port &&
+		a.want.PAC == b.want.PAC &&
+		slices.Equal(a.want.Bypass, b.want.Bypass) &&
+		a.pacScript == b.pacScript &&
+		a.guard == b.guard &&
+		a.guardInterval == b.guardInterval
+}
+
+func (a *App) sysproxySet(want sysproxy.Proxy) error {
+	if a.setSysProxy != nil {
+		return a.setSysProxy(want)
+	}
+	return sysproxy.Set(want)
+}
+
+func (a *App) isReleased() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.released
+}
+
 // applySystemProxy sets the system's proxy as the settings say, and
-// guards it.
+// guards it. Calls are serialized and converge to the latest settings.
 func (a *App) applySystemProxy(st config.Settings) error {
+	a.sysApplying.Add(1)
+	defer func() {
+		if a.sysApplying.Add(-1) == 0 && a.tray != nil {
+			a.tray.refresh()
+		}
+	}()
+	a.sysproxyMu.Lock()
+	defer a.sysproxyMu.Unlock()
+	if a.isReleased() {
+		return nil
+	}
+	if a.settings != nil {
+		st = a.settings.Get()
+	}
 	sp := st.SystemProxy
 	if !sp.Enabled {
 		a.guard.Stop()
 		a.pac.Close()
-		if !a.snapshot().SystemProxy {
+		if !a.snapshot().SystemProxy && (!a.lastSysApplied || !a.lastSysSpec.want.Enabled) {
 			return nil
 		}
-		err := sysproxy.Set(sysproxy.Proxy{Enabled: false})
+		err := a.sysproxySet(sysproxy.Proxy{Enabled: false})
+		if err == nil {
+			a.lastSysSpec = sysProxySpec{want: sysproxy.Proxy{Enabled: false}}
+			a.lastSysApplied = true
+		} else {
+			a.lastSysApplied = false
+		}
 		a.updateState(func(s *AppState) {
 			s.SystemProxy = false
 			s.SystemProxyError = errString(err)
 		})
 		return err
 	}
-	if a.core.Client() == nil {
+	if a.core != nil && a.core.Client() == nil {
 		// The proxy goes on once the core runs: until then it would break
 		// every connection.
 		return nil
@@ -278,7 +392,22 @@ func (a *App) applySystemProxy(st config.Settings) error {
 	} else {
 		a.pac.Close()
 	}
-	err := sysproxy.Set(want)
+	spec := sysProxySpec{
+		want:          want,
+		pacScript:     sp.PACScript,
+		guard:         sp.Guard,
+		guardInterval: sp.GuardInterval,
+	}
+	if a.lastSysApplied && a.snapshot().SystemProxy && sysProxySpecEqual(a.lastSysSpec, spec) {
+		return nil
+	}
+	err := a.sysproxySet(want)
+	if err == nil {
+		a.lastSysSpec = spec
+		a.lastSysApplied = true
+	} else {
+		a.lastSysApplied = false
+	}
 	a.updateState(func(s *AppState) {
 		s.SystemProxy = err == nil
 		s.SystemProxyError = errString(err)

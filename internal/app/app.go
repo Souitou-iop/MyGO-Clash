@@ -90,7 +90,14 @@ type App struct {
 	svcUpdating   atomic.Bool  // the service is being updated quietly now
 	coreSeen      atomic.Int32 // the restarts of a crash the user has heard of
 
-	applyMu sync.Mutex // one configuration at a time
+	applyMu     sync.Mutex   // one configuration at a time
+	sysproxyMu  sync.Mutex   // one system proxy switch at a time
+	sysApplying atomic.Int32 // in-flight system proxy applies; tray keeps expected state until 0
+	tunApplying atomic.Int32 // in-flight TUN applies/restarts; tray keeps expected state until 0
+
+	lastSysApplied bool
+	lastSysSpec    sysProxySpec
+	setSysProxy    func(sysproxy.Proxy) error // test seam for sysproxy.Set; nil uses sysproxy.Set
 
 	mu          sync.Mutex
 	state       AppState
@@ -578,9 +585,12 @@ func (a *App) releaseSystem() {
 	if done {
 		return
 	}
+	a.sysproxyMu.Lock()
+	defer a.sysproxyMu.Unlock()
 	a.guard.Stop()
+	a.pac.Close()
 	if a.settings.Get().SystemProxy.Enabled || a.snapshot().SystemProxy {
-		if err := sysproxy.Set(sysproxy.Proxy{Enabled: false}); err != nil {
+		if err := a.sysproxySet(sysproxy.Proxy{Enabled: false}); err != nil {
 			log.Printf("turn the system proxy off: %v", err)
 		}
 	}
