@@ -143,6 +143,9 @@ type ErrorBody struct {
 // these settings change.
 type TailscaleConfig struct {
 	Enabled bool `json:"enabled"`
+	// NodeID names the app's configuration profile: two profiles can use
+	// the same control server, but each has its own node and saved state.
+	NodeID string `json:"nodeId,omitempty"`
 	// ProxyName is the outbound of the configuration the node serves.
 	ProxyName  string `json:"proxyName"`
 	Hostname   string `json:"hostname"`
@@ -179,7 +182,7 @@ func (c *TailscaleConfig) SameNode(o *TailscaleConfig) bool {
 	}
 	// The hostname is not part of the identity: a running node renames
 	// through its preferences.
-	return c.Enabled == o.Enabled && c.ControlURL == o.ControlURL &&
+	return c.Enabled == o.Enabled && c.NodeID == o.NodeID && c.ControlURL == o.ControlURL &&
 		c.Ephemeral == o.Ephemeral && c.ControlVia == o.ControlVia
 }
 
@@ -279,6 +282,9 @@ type TailscaleControlProbe struct {
 type TailscaleState struct {
 	Version uint64            `json:"version"`
 	State   map[string][]byte `json:"state"`
+	// NodeID is the profile the state belongs to, so a state read while
+	// profiles switch is not saved under the wrong one.
+	NodeID string `json:"nodeId,omitempty"`
 }
 
 // TailscaleUser is the account a node belongs to.

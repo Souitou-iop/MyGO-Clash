@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/mygo-clash/mygo-clash/internal/app/locales"
+	"github.com/mygo-clash/mygo-clash/internal/config"
 	"github.com/mygo-clash/mygo-clash/internal/coreapi"
 	"github.com/mygo-clash/mygo-clash/internal/coremgr"
 )
@@ -78,5 +79,47 @@ func TestTailscaleSwitchToSystemShowsNoMissingCard(t *testing.T) {
 		if tt.HasText(locales.TsNotDetected()) {
 			t.Fatalf("the card of a missing app showed in frame %d, for an app that is there", i)
 		}
+	}
+}
+
+func TestTailscaleShowsItsProfiles(t *testing.T) {
+	m := &mainUI{page: "tailscale"}
+	m.state.Core.Status = coremgr.StatusRunning
+	m.st.Tailscale.Mode = "embedded"
+	m.st.Tailscale.Active = "default"
+	m.st.Tailscale.Profiles = []config.TailscaleProfile{
+		{ID: "default", Name: "Tailscale", AcceptRoutes: true, RouteSubnets: true, ProxyName: "Tailscale", ShareProxyPort: 7890},
+		{ID: "hs", Name: "Home Headscale", Control: "https://hs.example.com", AcceptRoutes: true, RouteSubnets: true, ProxyName: "Tailscale", ShareProxyPort: 7890},
+	}
+	m.st.Tailscale.Hostname, m.st.Tailscale.ProxyName = "", "Tailscale"
+	m.tsPage.edited, m.tsPage.sysMode, m.tsPage.groupsAt = true, "embedded", m.runtime+1
+	m.ts = coreapi.TailscaleStatus{Source: "embedded", BackendState: "Stopped", Peers: []coreapi.TailscalePeer{}}
+	view := func(c *ui.Context) {
+		m.frame++
+		m.pal = mainPalette(false, false, "", "")
+		ui.Column(c).Fill().Children(func() { m.tailscaleView(c) })
+	}
+	tt := ui.NewTester(view, 900, 700)
+	tt.Frame()
+	if !tt.HasText("Tailscale") {
+		t.Fatal("the active profile is not shown")
+	}
+}
+
+func TestTailscaleProfileDialog(t *testing.T) {
+	m := &mainUI{page: "tailscale"}
+	m.st.Tailscale.Mode = "off"
+	m.tsPage.sysMode, m.tsPage.groupsAt = "off", m.runtime+1
+	m.tsPage.profOpen, m.tsPage.profName, m.tsPage.profCtrl = true, "Home Headscale", "https://hs.example.com"
+	view := func(c *ui.Context) {
+		m.frame++
+		m.pal = mainPalette(false, false, "", "")
+		ui.Column(c).Fill().Children(func() { m.tailscaleView(c) })
+	}
+	tt := ui.NewTester(view, 900, 700)
+	tt.Frame()
+	tt.Advance(time.Second)
+	if !tt.HasText(locales.ProfilesName()) || !tt.HasText(locales.TsControlUrl()) {
+		t.Fatal("the profile editor does not show its fields")
 	}
 }

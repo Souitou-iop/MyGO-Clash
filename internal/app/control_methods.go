@@ -578,6 +578,9 @@ func maskSettings(st config.Settings) config.Settings {
 	st.Sync.URL, st.Sync.Username = redact(st.Sync.URL), redact(st.Sync.Username)
 	st.Sync.PinnedKey = redact(st.Sync.PinnedKey)
 	st.Tailscale.ControlURL = redact(st.Tailscale.ControlURL)
+	for i := range st.Tailscale.Profiles {
+		st.Tailscale.Profiles[i].Control = redact(st.Tailscale.Profiles[i].Control)
+	}
 	return st
 }
 

@@ -25,6 +25,11 @@ func TestTailscaleConfigSameNode(t *testing.T) {
 		t.Error("a control proxy change must restart the node")
 	}
 
+	otherProfile := &TailscaleConfig{Enabled: true, NodeID: "b", Hostname: "a", ControlURL: "", Ephemeral: false, ControlVia: ""}
+	if base.SameNode(otherProfile) {
+		t.Error("another profile with the same control server must restart the node")
+	}
+
 	if base.SameNode(nil) || (&TailscaleConfig{}).SameNode(base) {
 		t.Error("nil is only the same node as nil")
 	}

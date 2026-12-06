@@ -424,26 +424,34 @@ type Tailscale struct {
 	// computer.
 	Mode string `json:"mode"`
 
-	// Embedded node.
-	Hostname         string `json:"hostname"`
-	ControlURL       string `json:"controlUrl"`
-	Ephemeral        bool   `json:"ephemeral"`
-	AcceptRoutes     bool   `json:"acceptRoutes"`
-	ExitNode         string `json:"exitNode"`
-	ExitNodeAllowLAN bool   `json:"exitNodeAllowLan"`
+	// Profiles are the embedded nodes the user can switch between:
+	// Tailscale Cloud and one or more Headscale servers, each with its
+	// own identity and saved state. Active names the one in use.
+	Profiles []TailscaleProfile `json:"profiles,omitempty"`
+	Active   string             `json:"active,omitempty"`
+
+	// The fields below mirror the active profile. They keep settings from
+	// before profiles readable, and let older versions of the app show the
+	// current node. Profiles and Active are what the app writes.
+	Hostname         string `json:"hostname,omitempty"`
+	ControlURL       string `json:"controlUrl,omitempty"`
+	Ephemeral        bool   `json:"ephemeral,omitempty"`
+	AcceptRoutes     bool   `json:"acceptRoutes,omitempty"`
+	ExitNode         string `json:"exitNode,omitempty"`
+	ExitNodeAllowLAN bool   `json:"exitNodeAllowLan,omitempty"`
 	// ControlVia is the proxy the node reaches its coordination server
 	// and relays through, "" for direct.
-	ControlVia string `json:"controlVia"`
+	ControlVia string `json:"controlVia,omitempty"`
 	// ProxyName names the node's outbound in configurations.
-	ProxyName string `json:"proxyName"`
+	ProxyName string `json:"proxyName,omitempty"`
 	// JoinSelector adds the outbound to the first selector group.
-	JoinSelector bool `json:"joinSelector"`
+	JoinSelector bool `json:"joinSelector,omitempty"`
 	// RouteSubnets sends the subnets peers advertise through the tailnet.
-	RouteSubnets bool `json:"routeSubnets"`
+	RouteSubnets bool `json:"routeSubnets,omitempty"`
 	// ShareProxy offers the mixed proxy to the user's other devices on the
 	// tailnet, at ShareProxyPort of the node.
-	ShareProxy     bool `json:"shareProxy"`
-	ShareProxyPort int  `json:"shareProxyPort"`
+	ShareProxy     bool `json:"shareProxy,omitempty"`
+	ShareProxyPort int  `json:"shareProxyPort,omitempty"`
 
 	// Both modes.
 	// MagicDNS resolves tailnet names through Tailscale.
@@ -451,6 +459,58 @@ type Tailscale struct {
 	// Coexist keeps the core's TUN and DNS away from the installed
 	// Tailscale (system mode).
 	Coexist bool `json:"coexist"`
+}
+
+// TailscaleProfile is one embedded tailnet node: Tailscale Cloud when
+// ControlURL is empty, or a Headscale server. Each keeps its own node
+// state, so switching back does not register the device again.
+type TailscaleProfile struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Control string `json:"controlUrl,omitempty"` // "" is Tailscale Cloud
+
+	Hostname         string `json:"hostname,omitempty"`
+	Ephemeral        bool   `json:"ephemeral,omitempty"`
+	AcceptRoutes     bool   `json:"acceptRoutes"`
+	ExitNode         string `json:"exitNode,omitempty"`
+	ExitNodeAllowLAN bool   `json:"exitNodeAllowLan,omitempty"`
+	ControlVia       string `json:"controlVia,omitempty"`
+	ProxyName        string `json:"proxyName,omitempty"`
+	JoinSelector     bool   `json:"joinSelector,omitempty"`
+	RouteSubnets     bool   `json:"routeSubnets"`
+	ShareProxy       bool   `json:"shareProxy,omitempty"`
+	ShareProxyPort   int    `json:"shareProxyPort,omitempty"`
+}
+
+// activeIndex returns the index of the active profile, or -1.
+func (t Tailscale) activeIndex() int {
+	return slices.IndexFunc(t.Profiles, func(p TailscaleProfile) bool { return p.ID == t.Active })
+}
+
+// ActiveProfile returns the active embedded profile. Normalize makes sure
+// there is one before settings are used.
+func (t Tailscale) ActiveProfile() TailscaleProfile {
+	if i := t.activeIndex(); i >= 0 {
+		return t.Profiles[i]
+	}
+	return TailscaleProfile{}
+}
+
+// ActiveProfileRef returns the active profile for a change, or nil.
+func (t *Tailscale) ActiveProfileRef() *TailscaleProfile {
+	if i := t.activeIndex(); i >= 0 {
+		return &t.Profiles[i]
+	}
+	return nil
+}
+
+// SyncActive copies the active profile into the compatibility fields.
+func (t *Tailscale) SyncActive() {
+	p := t.ActiveProfile()
+	t.Hostname, t.ControlURL, t.Ephemeral = p.Hostname, p.Control, p.Ephemeral
+	t.AcceptRoutes, t.ExitNode, t.ExitNodeAllowLAN = p.AcceptRoutes, p.ExitNode, p.ExitNodeAllowLAN
+	t.ControlVia, t.ProxyName, t.JoinSelector = p.ControlVia, p.ProxyName, p.JoinSelector
+	t.RouteSubnets, t.ShareProxy, t.ShareProxyPort = p.RouteSubnets, p.ShareProxy, p.ShareProxyPort
 }
 
 // Sync synchronizes settings and profiles between devices through WebDAV,
@@ -862,21 +922,64 @@ func (s *Settings) Normalize() error {
 	if !oneOf(ts.Mode, "off", "embedded", "system") {
 		ts.Mode = "off"
 	}
-	ts.ProxyName = strings.TrimSpace(ts.ProxyName)
-	if ts.ProxyName == "" {
-		ts.ProxyName = d.Tailscale.ProxyName
+	if len(ts.Profiles) == 0 {
+		// Settings from before profiles: the embedded config becomes the
+		// first one, under the state file it already has.
+		p := TailscaleProfile{
+			ID: "default", Control: strings.TrimSpace(ts.ControlURL),
+			Hostname: strings.TrimSpace(ts.Hostname), Ephemeral: ts.Ephemeral,
+			AcceptRoutes: ts.AcceptRoutes, ExitNode: ts.ExitNode, ExitNodeAllowLAN: ts.ExitNodeAllowLAN,
+			ControlVia: ts.ControlVia, ProxyName: ts.ProxyName, JoinSelector: ts.JoinSelector,
+			RouteSubnets: ts.RouteSubnets, ShareProxy: ts.ShareProxy, ShareProxyPort: ts.ShareProxyPort,
+		}
+		ts.Profiles, ts.Active = []TailscaleProfile{p}, "default"
 	}
-	if ts.Hostname != "" && !validHostname(ts.Hostname) {
-		bad("the device name %q may only have letters, digits and hyphens", ts.Hostname)
-	}
-	if ts.ControlURL != "" {
-		if u, err := url.Parse(ts.ControlURL); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
-			bad("the control server %q is not a URL", ts.ControlURL)
+	seenIDs, seenNames := map[string]bool{}, map[string]bool{}
+	for i := range ts.Profiles {
+		p := &ts.Profiles[i]
+		p.ID = strings.TrimSpace(p.ID)
+		p.Control = strings.TrimSpace(p.Control)
+		if p.ID == "" {
+			p.ID = fmt.Sprintf("profile-%d", i+1)
+		}
+		for seenIDs[p.ID] {
+			p.ID += "-2"
+		}
+		seenIDs[p.ID] = true
+		p.Name = strings.TrimSpace(p.Name)
+		if p.Name == "" {
+			if p.Control == "" {
+				p.Name = "Tailscale"
+			} else {
+				p.Name = "Headscale"
+			}
+		}
+		base := p.Name
+		for n := 2; seenNames[p.Name]; n++ {
+			p.Name = fmt.Sprintf("%s %d", base, n)
+		}
+		seenNames[p.Name] = true
+		if p.Control != "" {
+			if u, err := url.Parse(p.Control); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+				bad("the control server %q is not a URL", p.Control)
+			}
+		}
+		p.Hostname = strings.TrimSpace(p.Hostname)
+		if p.Hostname != "" && !validHostname(p.Hostname) {
+			bad("the device name %q may only have letters, digits and hyphens", p.Hostname)
+		}
+		p.ProxyName = strings.TrimSpace(p.ProxyName)
+		if p.ProxyName == "" {
+			p.ProxyName = d.Tailscale.ProxyName
+		}
+		if p.ShareProxyPort < 1 || p.ShareProxyPort > 65535 {
+			p.ShareProxyPort = d.Tailscale.ShareProxyPort
 		}
 	}
-	if ts.ShareProxyPort < 1 || ts.ShareProxyPort > 65535 {
-		ts.ShareProxyPort = d.Tailscale.ShareProxyPort
+	if ts.activeIndex() < 0 {
+		ts.Active = ts.Profiles[0].ID
 	}
+	ts.SyncActive()
 
 	sy := &s.Sync
 	if !oneOf(sy.ConflictPolicy, "ask", "newest", "local", "remote") {
@@ -1043,7 +1146,7 @@ func (s *Store) Patch(patch []byte) (old, cur Settings, err error) {
 		var doc any
 		data, _ := json.Marshal(st)
 		_ = json.Unmarshal(data, &doc)
-		doc = MergePatch(doc, p)
+		doc = MergePatch(doc, upgradeTailscalePatch(p, st.Tailscale))
 		merged, _ := json.Marshal(doc)
 		next := Defaults()
 		next.DNS.Profiles = nil
@@ -1071,6 +1174,49 @@ func (s *Store) save(st Settings) error {
 		return err
 	}
 	return secure.WriteFileAtomic(s.path, data, 0o600)
+}
+
+// legacyTailscaleFields are the embedded fields a patch from before
+// profiles names directly. Such a patch changes the active profile, so that
+// an older app, and an older device's sync, keep working.
+var legacyTailscaleFields = []string{
+	"hostname", "controlUrl", "ephemeral", "acceptRoutes", "exitNode",
+	"exitNodeAllowLan", "controlVia", "proxyName", "joinSelector",
+	"routeSubnets", "shareProxy", "shareProxyPort",
+}
+
+func upgradeTailscalePatch(p any, t Tailscale) any {
+	pm, ok := p.(map[string]any)
+	if !ok {
+		return p
+	}
+	tm, ok := pm["tailscale"].(map[string]any)
+	if !ok {
+		return p
+	}
+	if _, ok := tm["profiles"]; ok {
+		return p
+	}
+	legacy := map[string]any{}
+	for _, k := range legacyTailscaleFields {
+		if v, ok := tm[k]; ok {
+			legacy[k] = v
+		}
+	}
+	if len(legacy) == 0 {
+		return p
+	}
+	raw, _ := json.Marshal(t.Profiles)
+	var profiles []any
+	_ = json.Unmarshal(raw, &profiles)
+	if i := slices.IndexFunc(t.Profiles, func(profile TailscaleProfile) bool { return profile.ID == t.Active }); i >= 0 && i < len(profiles) {
+		profiles[i] = MergePatch(profiles[i], legacy)
+	}
+	for _, k := range legacyTailscaleFields {
+		delete(tm, k)
+	}
+	tm["profiles"] = profiles
+	return pm
 }
 
 // MergePatch applies a JSON merge patch to a document decoded into any.

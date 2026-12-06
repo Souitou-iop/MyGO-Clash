@@ -2,6 +2,20 @@
 
 The section of each version is what the app's update window shows.
 
+## 1.1.0
+
+小版本：Tailscale 现在可以保存官方 Tailscale 和多个 Headscale 配置，各自保留独立身份与认证密钥，随时切换而不会互相覆盖。/ A small feature release: keep Tailscale Cloud and multiple Headscale servers as separate configurations, each with its own identity and auth key, and switch between them at any time.
+
+### ✨ 新增功能 / New Features
+
+- Tailscale 页新增配置档选择：官方 Tailscale 与多个 Headscale 配置可以分别添加、编辑、删除并随时切换 / The Tailscale page now keeps a profile for Tailscale Cloud and for each Headscale server, with add, edit, delete and switch at any time
+- 每个配置档独立保存节点状态和认证密钥：切换回来后不需要重新登录，删除配置档时会一并清理它的身份和密钥 / Every profile keeps its own node state and auth key, so switching back does not sign in again; deleting a profile removes its identity and key too
+- 旧版只有一套 Tailscale 配置的设置会自动迁移为默认配置档；旧客户端发来的扁平 Tailscale 设置修改也会落到当前配置档 / Settings with a single Tailscale configuration migrate to a default profile by themselves, and flat Tailscale patches from older clients still change the active profile
+
+### 🐛 修复 / Fixes
+
+- 切换到还没有历史状态的新配置档时，内核不再因空状态崩溃 / Switching to a new profile with no saved state no longer crashes the core on an empty state
+
 ## 1.0.9
 
 小版本：升级内置 MyGo 框架至 0.11.1，界面响应更稳，编辑器、表格展示与自动更新更可靠。/ A small release: updates the built-in MyGo framework to 0.11.1 for steadier UI updates, better editor and Markdown rendering, and more reliable self-updates.

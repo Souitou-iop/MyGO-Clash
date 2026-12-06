@@ -3,6 +3,7 @@ package app
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strconv"
@@ -13,37 +14,48 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/mygo-clash/mygo-clash/internal/app/locales"
+	"github.com/mygo-clash/mygo-clash/internal/config"
 	"github.com/mygo-clash/mygo-clash/internal/coreapi"
 	"github.com/mygo-clash/mygo-clash/internal/coremgr"
 )
 
 // tailscalePage is what the Tailscale page keeps between frames.
 type tailscalePage struct {
-	sys      *coreapi.TailscaleStatus
-	sysMode  string
-	loginURL string
-	authKey  string
-	share    bool
-	busy     string
-	shared   *bool
-	sharedAt string
-	shareKey string
-	online   int // online, all
-	search   string
-	pings    map[string]*coreapi.TailscalePingResult
-	pinging  map[string]bool
-	groups   []string
-	groupsAt int
-	host     string
-	control  string
-	port     string
-	edited   bool
-	qr       *ui.SVG
-	qrFor    string
-	qrWait   time.Time // since when the login card waits for its link
-	qrBusy   bool      // a new link is being asked for
-	qrAsked  bool      // one was asked for as the card first showed
-	pingedAt time.Time // when the home page's sheet last pinged the peers
+	sys        *coreapi.TailscaleStatus
+	sysMode    string
+	loginURL   string
+	authKey    string
+	share      bool
+	busy       string
+	shared     *bool
+	sharedAt   string
+	shareKey   string
+	online     int // online, all
+	search     string
+	pings      map[string]*coreapi.TailscalePingResult
+	pinging    map[string]bool
+	groups     []string
+	groupsAt   int
+	host       string
+	control    string
+	port       string
+	edited     bool
+	profile    string // the active profile the fields above were read from
+	profOpen   bool
+	profNew    bool
+	profID     string
+	profName   string
+	profCtrl   string
+	profKey    string
+	profHasKey bool
+	profClear  bool
+	profErr    string
+	qr         *ui.SVG
+	qrFor      string
+	qrWait     time.Time // since when the login card waits for its link
+	qrBusy     bool      // a new link is being asked for
+	qrAsked    bool      // one was asked for as the card first showed
+	pingedAt   time.Time // when the home page's sheet last pinged the peers
 }
 
 // qrWaitMax is how long the login card holds the place of a QR code whose
@@ -52,6 +64,13 @@ const qrWaitMax = 15 * time.Second
 
 func (m *mainUI) tailscaleView(c *ui.Context) {
 	s, p, a := &m.tsPage, m.pal, m.a
+	if s.profile != m.st.Tailscale.Active {
+		s.profile = m.st.Tailscale.Active
+		s.edited = false
+		s.loginURL, s.qrAsked, s.qrFor, s.qr = "", false, "", nil
+		s.authKey, s.busy, s.sharedAt, s.shareKey = "", "", "", ""
+		s.shared, s.pings, s.pinging = nil, nil, nil
+	}
 	if s.pings == nil {
 		s.pings, s.pinging, s.share = map[string]*coreapi.TailscalePingResult{}, map[string]bool{}, true
 	}
@@ -102,6 +121,7 @@ func (m *mainUI) tailscaleView(c *ui.Context) {
 		m.switchPane(c, "mode", slices.Index(tsModes, mode), 12, func() {
 			switch mode {
 			case "off":
+				m.tsProfiles(c)
 				m.tsChoose(c, setMode)
 			case "embedded":
 				if !coreRunning {
@@ -111,6 +131,7 @@ func (m *mainUI) tailscaleView(c *ui.Context) {
 						}
 					})
 				}
+				m.tsProfiles(c)
 				state := ""
 				switch {
 				case st != nil && (st.BackendState == "NeedsLogin" || st.BackendState == "NeedsMachineAuth"):
@@ -181,6 +202,7 @@ func (m *mainUI) tailscaleView(c *ui.Context) {
 			}
 		})
 	})
+	m.tsProfileDialog(c)
 }
 
 // tsModes are the Tailscale page's modes, in the order of their segments.
@@ -730,6 +752,183 @@ func (m *mainUI) tsSwitch(c *ui.Context, key, label, desc string, on bool) {
 	})
 }
 
+// tsProfileSwitch is tsSwitch for a field of the active profile.
+func (m *mainUI) tsProfileSwitch(c *ui.Context, key, label, desc string, on bool) {
+	m.setting(c, key, label, desc, func() {
+		v := on
+		if ui.Switch(c.Key("sw"), &v).Changed() {
+			m.patchTSProfile(map[string]any{key: v})
+		}
+	})
+}
+
+// patchTSProfile changes the active profile, which keeps the compatibility
+// fields in step for the rest of the page.
+func (m *mainUI) patchTSProfile(fields map[string]any) {
+	ts := m.st.Tailscale
+	i := slices.IndexFunc(ts.Profiles, func(p config.TailscaleProfile) bool { return p.ID == ts.Active })
+	if i < 0 {
+		return
+	}
+	profiles := slices.Clone(ts.Profiles)
+	raw, _ := json.Marshal(profiles[i])
+	var doc any
+	_ = json.Unmarshal(raw, &doc)
+	raw, _ = json.Marshal(config.MergePatch(doc, fields))
+	_ = json.Unmarshal(raw, &profiles[i])
+	ts.Profiles = profiles
+	ts.SyncActive()
+	m.st.Tailscale = ts
+	m.patch(map[string]any{"tailscale": map[string]any{"profiles": profiles}})
+}
+
+// tsProfiles is the picker of Tailscale and Headscale configurations,
+// above the node's state so that switching is possible while signed out.
+func (m *mainUI) tsProfiles(c *ui.Context) {
+	s, p, ts := &m.tsPage, m.pal, m.st.Tailscale
+	if len(ts.Profiles) == 0 {
+		return
+	}
+	names, ids := make([]string, 0, len(ts.Profiles)), make([]string, 0, len(ts.Profiles))
+	for _, profile := range ts.Profiles {
+		names, ids = append(names, profile.Name), append(ids, profile.ID)
+	}
+	cur := names[max(0, slices.Index(ids, ts.Active))]
+	ui.Row(c.Key("ts-profiles")).Padding(10, 12).Gap(10).Radius(12).Background(p.Card).Border(1, p.Border).AlignItems(ui.Center).Children(func() {
+		ui.Icon(c, icWaypoints).FontSize(17).TextColor(p.Accent)
+		ui.Row(c).Grow(1).Basis(0).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
+			if dropdown(c.Key("profile"), &cur, names).Width(260).Changed() {
+				id := ids[slices.Index(names, cur)]
+				ts.Active = id
+				ts.SyncActive()
+				m.st.Tailscale = ts
+				m.run(locales.CommonFailed(), func() error {
+					return (Tailscale{m.a}).SetActiveProfile(context.Background(), id)
+				}, func(err error) {
+					if err != nil {
+						m.notice(Notice{Level: "error", Message: locales.CommonFailed(), Detail: err.Error()})
+						return
+					}
+					s.edited, s.profile = false, ""
+				})
+			}
+			if ts.ActiveProfile().Control != "" {
+				m.badge(c, "Headscale", "")
+			}
+		})
+		if m.iconButton(c, "add", icPlus, locales.CommonAdd()).Clicked() {
+			m.openTSProfile("")
+		}
+		if m.iconButton(c, "edit", icPencil, locales.CommonEdit()).Clicked() {
+			m.openTSProfile(ts.Active)
+		}
+		if len(ts.Profiles) > 1 && m.iconButton(c, "delete", icTrash2, locales.CommonDelete()).Clicked() {
+			id := ts.Active
+			m.confirm(locales.CommonDelete(), ts.ActiveProfile().Name, locales.CommonDelete(), func() {
+				m.run(locales.CommonFailed(), func() error {
+					return (Tailscale{m.a}).DeleteProfile(context.Background(), id)
+				}, func(err error) {
+					if err == nil {
+						s.edited, s.profile = false, ""
+					}
+				})
+			})
+		}
+	})
+}
+
+// openTSProfile opens the editor of a profile; "" adds one.
+func (m *mainUI) openTSProfile(id string) {
+	s := &m.tsPage
+	s.profOpen, s.profErr = true, ""
+	s.profKey, s.profClear, s.profHasKey = "", false, false
+	if id == "" {
+		s.profNew, s.profID, s.profName, s.profCtrl = true, "", "", ""
+		return
+	}
+	p := m.st.Tailscale.ActiveProfile()
+	s.profNew, s.profID, s.profName, s.profCtrl = false, p.ID, p.Name, p.Control
+	s.profHasKey = (Tailscale{m.a}).ProfileAuthKeySaved(id)
+}
+
+func (m *mainUI) tsProfileDialog(c *ui.Context) {
+	s, p := &m.tsPage, m.pal
+	m.modal(c, "ts-profile", &s.profOpen, func() {
+		title := locales.CommonEdit()
+		if s.profNew {
+			title = locales.CommonAdd()
+		}
+		ui.Column(c).Width(520).Gap(14).Children(func() {
+			ui.Text(c, title).FontSize(17).FontWeight(650).Padding(2, 4, 0, 4)
+			m.field(c, locales.ProfilesName(), "", "", func() {
+				ui.TextInput(c.Key("name"), &s.profName).Placeholder("Tailscale / Headscale")
+			})
+			m.field(c, locales.TsControlUrl(), locales.TsControlUrlHint(), "", func() {
+				ui.TextInput(c.Key("control"), &s.profCtrl).Placeholder("https://controlplane.tailscale.com")
+			})
+			m.field(c, locales.TsAuthKey(), locales.TsAuthKeyHint(), "", func() {
+				ui.Row(c).Gap(8).Children(func() {
+					ph := "tskey-auth-…"
+					if s.profHasKey && !s.profClear {
+						ph = "••••••••"
+					}
+					ui.TextInput(c.Key("key"), &s.profKey).Password().Placeholder(ph).Grow(1)
+					if s.profHasKey && !s.profClear {
+						if m.button(c, "clear-key", locales.CommonClear(), nil, "ghost").Height(26).Clicked() {
+							s.profClear, s.profHasKey = true, false
+						}
+					}
+				})
+			})
+			if s.profErr != "" {
+				ui.Text(c, s.profErr).FontSize(12).TextColor(p.Danger).Wrap().Selectable()
+			}
+			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
+				if m.button(c, "cancel", locales.CommonCancel(), nil, "").Clicked() {
+					s.profOpen = false
+				}
+				if m.button(c, "save", locales.CommonSave(), nil, "primary").Clicked() {
+					m.saveTSProfile(c)
+				}
+			})
+		})
+	})
+}
+
+func (m *mainUI) saveTSProfile(c *ui.Context) {
+	s := &m.tsPage
+	name, control := strings.TrimSpace(s.profName), strings.TrimSpace(s.profCtrl)
+	if name == "" {
+		if control == "" {
+			name = "Tailscale"
+		} else {
+			name = "Headscale"
+		}
+	}
+	profile := config.TailscaleProfile{}
+	if !s.profNew {
+		profile = m.st.Tailscale.ActiveProfile()
+	} else {
+		profile = config.TailscaleProfile{
+			AcceptRoutes: true, RouteSubnets: true,
+			ProxyName: "Tailscale", ShareProxyPort: 7890,
+		}
+	}
+	profile.Name, profile.Control = name, control
+	key, clear := s.profKey, s.profClear
+	m.run(locales.CommonFailed(), func() error {
+		_, err := (Tailscale{m.a}).SaveProfile(context.Background(), profile, key, clear)
+		return err
+	}, func(err error) {
+		if err != nil {
+			s.profErr = err.Error()
+			return
+		}
+		s.profOpen, s.profErr, s.profKey = false, "", ""
+		s.edited, s.profile = false, ""
+	})
+}
+
 func (m *mainUI) tsEmbeddedSettings(c *ui.Context) {
 	s, p, a, ts := &m.tsPage, m.pal, m.a, m.st.Tailscale
 	if s.groupsAt != m.runtime+1 && m.state.Core.Status == coremgr.StatusRunning {
@@ -752,13 +951,13 @@ func (m *mainUI) tsEmbeddedSettings(c *ui.Context) {
 		m.setting(c, "hostname", locales.TsDeviceName(), locales.TsDeviceNameHint(), func() {
 			in := ui.TextInput(c.Key("in"), &s.host).Placeholder(locales.TsDeviceNameAuto()).Width(200)
 			if s.host != ts.Hostname && (in.Submitted() || !in.Focused()) {
-				m.patch(map[string]any{"tailscale": map[string]any{"hostname": s.host}})
+				m.patchTSProfile(map[string]any{"hostname": s.host})
 			}
 		})
 		m.setting(c, "controlUrl", locales.TsControlUrl(), locales.TsControlUrlHint(), func() {
 			in := ui.TextInput(c.Key("in"), &s.control).Placeholder("https://controlplane.tailscale.com").Width(260)
 			if s.control != ts.ControlURL && (in.Submitted() || !in.Focused()) {
-				m.patch(map[string]any{"tailscale": map[string]any{"controlUrl": s.control}})
+				m.patchTSProfile(map[string]any{"controlUrl": s.control})
 			}
 		})
 		m.setting(c, "controlVia", locales.TsControlVia(), locales.TsControlViaHint(), func() {
@@ -766,26 +965,26 @@ func (m *mainUI) tsEmbeddedSettings(c *ui.Context) {
 			values := append([]string{""}, s.groups...)
 			cur := labels[max(0, slices.Index(values, ts.ControlVia))]
 			if dropdown(c.Key("sel"), &cur, labels).Width(200).Changed() {
-				m.patch(map[string]any{"tailscale": map[string]any{"controlVia": values[slices.Index(labels, cur)]}})
+				m.patchTSProfile(map[string]any{"controlVia": values[slices.Index(labels, cur)]})
 			}
 		})
-		m.tsSwitch(c, "acceptRoutes", locales.TsAcceptRoutes(), locales.TsAcceptRoutesHint(), ts.AcceptRoutes)
-		m.tsSwitch(c, "routeSubnets", locales.TsRouteSubnets(), locales.TsRouteSubnetsHint(), ts.RouteSubnets)
+		m.tsProfileSwitch(c, "acceptRoutes", locales.TsAcceptRoutes(), locales.TsAcceptRoutesHint(), ts.AcceptRoutes)
+		m.tsProfileSwitch(c, "routeSubnets", locales.TsRouteSubnets(), locales.TsRouteSubnetsHint(), ts.RouteSubnets)
 		m.tsSwitch(c, "magicDns", "MagicDNS", locales.TsMagicDnsHint(), ts.MagicDNS)
-		m.tsSwitch(c, "joinSelector", locales.TsJoinSelector(), locales.TsJoinSelectorHint(ts.ProxyName), ts.JoinSelector)
+		m.tsProfileSwitch(c, "joinSelector", locales.TsJoinSelector(), locales.TsJoinSelectorHint(ts.ProxyName), ts.JoinSelector)
 		m.setting(c, "shareProxy", locales.TsShareProxy(), locales.TsShareProxyHint(), func() {
 			m.collapseInline(c, "ts-share-port", ts.ShareProxy, func() {
 				in := ui.TextInput(c.Key("port"), &s.port).Width(90)
 				if n, err := strconv.Atoi(strings.TrimSpace(s.port)); err == nil && n != ts.ShareProxyPort && n > 0 && n < 65536 && (in.Submitted() || !in.Focused()) {
-					m.patch(map[string]any{"tailscale": map[string]any{"shareProxyPort": n}})
+					m.patchTSProfile(map[string]any{"shareProxyPort": n})
 				}
 			})
 			v := ts.ShareProxy
 			if ui.Switch(c.Key("sw"), &v).Changed() {
-				m.patch(map[string]any{"tailscale": map[string]any{"shareProxy": v}})
+				m.patchTSProfile(map[string]any{"shareProxy": v})
 			}
 		})
-		m.tsSwitch(c, "ephemeral", locales.TsEphemeral(), locales.TsEphemeralHint(), ts.Ephemeral)
+		m.tsProfileSwitch(c, "ephemeral", locales.TsEphemeral(), locales.TsEphemeralHint(), ts.Ephemeral)
 	})
 }
 

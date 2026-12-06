@@ -81,6 +81,21 @@ func TestConvertLinksNamesProxies(t *testing.T) {
 	}
 }
 
+func TestConvertLinksKeepsRealityMLKEM(t *testing.T) {
+	link := "vless://a1b2c3d4-eacc-4433-981b-7e5f9a8b@example.com:443?security=reality&type=tcp&sni=example.com&fp=chrome&pbk=CrrQSjAG_YkHLwvM2M-7XkKJilgL5upBKCp0od0tLhE&sid=10f897e26c4b9478&support-x25519mlkem768=true#PQ"
+	proxies, skipped := ConvertLinks([]byte(link))
+	if len(skipped) != 0 || len(proxies) != 1 {
+		t.Fatalf("ConvertLinks read %d proxies and skipped %q", len(proxies), skipped)
+	}
+	reality, ok := proxies[0]["reality-opts"].(map[string]any)
+	if !ok || reality["support-x25519mlkem768"] != true {
+		t.Fatalf("reality-opts = %#v", proxies[0]["reality-opts"])
+	}
+	if _, err := adapter.ParseProxy(proxies[0]); err != nil {
+		t.Fatalf("mihomo rejects the proxy: %v", err)
+	}
+}
+
 func TestDirectRules(t *testing.T) {
 	cases := map[string]string{
 		"CN": "GEOSITE,cn,DIRECT|GEOIP,CN,DIRECT",

@@ -51,7 +51,7 @@
 ### Tailscale
 
 - A built-in Tailscale node in user space: nothing else to install, no admin rights; or drive the Tailscale app already on the computer
-- Subnet routes and exit nodes through your rules, MagicDNS, and self-hosted control servers such as Headscale
+- Subnet routes and exit nodes through your rules, MagicDNS, and a saved configuration for Tailscale Cloud and each self-hosted control server such as Headscale, switchable at any time without replacing one node's identity with another's
 - Your other devices can use this computer's proxy at its Tailscale address
 - TUN mode and Tailscale kept out of each other's way
 

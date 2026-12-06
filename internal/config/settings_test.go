@@ -134,3 +134,72 @@ func TestAddNewPages(t *testing.T) {
 		t.Fatalf("got %v, want %v", got, want)
 	}
 }
+
+func TestTailscaleProfilesMigrate(t *testing.T) {
+	s := Defaults()
+	s.Tailscale.Mode = "embedded"
+	s.Tailscale.Hostname = "old-name"
+	s.Tailscale.ControlURL = "https://hs.example.com"
+	s.Tailscale.ProxyName = "Headscale"
+	s.Tailscale.ShareProxyPort = 7891
+	if err := s.Normalize(); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Tailscale.Profiles) != 1 || s.Tailscale.Active != "default" {
+		t.Fatalf("profiles = %+v, active %q", s.Tailscale.Profiles, s.Tailscale.Active)
+	}
+	p := s.Tailscale.ActiveProfile()
+	if p.Name != "Headscale" || p.Control != "https://hs.example.com" || p.Hostname != "old-name" || p.ProxyName != "Headscale" || p.ShareProxyPort != 7891 {
+		t.Fatalf("profile = %+v", p)
+	}
+	if s.Tailscale.ControlURL != p.Control || s.Tailscale.Hostname != p.Hostname {
+		t.Fatal("the compatibility fields do not mirror the active profile")
+	}
+}
+
+func TestTailscaleProfilesNormalize(t *testing.T) {
+	s := Defaults()
+	s.Tailscale.Profiles = []TailscaleProfile{
+		{ID: "a", Name: "Same", Control: "https://one.example.com"},
+		{ID: "a", Name: "Same", Control: "http://two.example.com"},
+	}
+	s.Tailscale.Active = "missing"
+	if err := s.Normalize(); err != nil {
+		t.Fatal(err)
+	}
+	if s.Tailscale.Active != "a" || s.Tailscale.Profiles[0].ID != "a" || s.Tailscale.Profiles[1].ID != "a-2" {
+		t.Fatalf("profiles = %+v, active %q", s.Tailscale.Profiles, s.Tailscale.Active)
+	}
+	if s.Tailscale.Profiles[0].Name == s.Tailscale.Profiles[1].Name {
+		t.Fatalf("names are not unique: %q", s.Tailscale.Profiles[0].Name)
+	}
+}
+
+func TestPatchTailscaleLegacyFieldUpdatesActiveProfile(t *testing.T) {
+	s, err := Load(filepath.Join(t.TempDir(), "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.Update(func(st *Settings) {
+		st.Tailscale.Profiles = []TailscaleProfile{
+			{ID: "default", Name: "Tailscale"},
+			{ID: "hs", Name: "Headscale", Control: "https://hs.example.com"},
+		}
+		st.Tailscale.Active = "hs"
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, cur, err := s.Patch([]byte(`{"tailscale":{"hostname":"laptop"}}`)); err != nil {
+		t.Fatal(err)
+	} else {
+		if got := cur.Tailscale.ActiveProfile().Hostname; got != "laptop" {
+			t.Fatalf("hostname = %q", got)
+		}
+		if cur.Tailscale.Hostname != "laptop" {
+			t.Fatalf("compatibility hostname = %q", cur.Tailscale.Hostname)
+		}
+		if cur.Tailscale.Profiles[0].Hostname != "" {
+			t.Fatalf("the other profile changed: %+v", cur.Tailscale.Profiles[0])
+		}
+	}
+}

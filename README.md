@@ -51,7 +51,7 @@
 ### Tailscale
 
 - 内置用户态 Tailscale 节点：不用另装软件，也不需要管理员权限；也可以接管本机已安装的 Tailscale
-- 通过规则使用子网路由和出口节点，支持 MagicDNS，以及 Headscale 等自建控制服务器
+- 通过规则使用子网路由和出口节点，支持 MagicDNS；官方 Tailscale 与 Headscale 等自建控制服务器可以各存一份配置，随时切换，各自身份互不覆盖
 - 同一账号的其他设备可以通过 Tailscale 地址使用这台电脑的代理
 - 让 TUN 模式和 Tailscale 互不干扰
 

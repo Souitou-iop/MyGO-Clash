@@ -125,9 +125,9 @@ func (n *Node) Configure(cfg *coreapi.TailscaleConfig) error {
 	}
 	n.stopLocked()
 	n.cfg = cfg
-	if len(cfg.State) > 0 {
-		n.store.load(cfg.State)
-	}
+	// A new node starts from its own saved state, even when that is none:
+	// another profile's identity must not carry over.
+	n.store.load(cfg.State)
 	err := n.startLocked("")
 	n.mu.Unlock()
 	return err
@@ -741,8 +741,14 @@ func (n *Node) QueryDNS(ctx context.Context, name, qtype string) ([]byte, error)
 
 // State returns the node's saved state.
 func (n *Node) State() coreapi.TailscaleState {
+	n.mu.Lock()
+	id := ""
+	if n.cfg != nil {
+		id = n.cfg.NodeID
+	}
+	n.mu.Unlock()
 	v, s := n.store.snapshot()
-	return coreapi.TailscaleState{Version: v, State: s}
+	return coreapi.TailscaleState{Version: v, State: s, NodeID: id}
 }
 
 // Watch returns a channel of the node's events, starting with its status,
@@ -873,6 +879,9 @@ func (s *Store) load(state map[string][]byte) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.state = maps.Clone(state)
+	if s.state == nil {
+		s.state = map[string][]byte{}
+	}
 }
 
 func (s *Store) version() uint64 {

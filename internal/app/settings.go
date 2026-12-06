@@ -446,9 +446,17 @@ func syncable(s config.Settings) map[string]any {
 		delete(m, k)
 	}
 	if t, ok := m["tailscale"].(map[string]any); ok {
-		// The device's name and node belong to the device.
+		// The device's name and node belong to the device; the profiles'
+		// device names are the device's too.
 		delete(t, "hostname")
 		delete(t, "mode")
+		if profiles, ok := t["profiles"].([]any); ok {
+			for _, raw := range profiles {
+				if p, ok := raw.(map[string]any); ok {
+					delete(p, "hostname")
+				}
+			}
+		}
 	}
 	if c, ok := m["clash"].(map[string]any); ok {
 		delete(c, "interface")
