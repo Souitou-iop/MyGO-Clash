@@ -2,6 +2,17 @@
 
 The section of each version is what the app's update window shows.
 
+## 1.1.1
+
+小修复：菜单栏快捷面板的系统代理与 TUN 开关即时响应，图标不再重复闪烁，菜单栏网速在启动和切换代理时不再瞬间归零。/ A bugfix release: the menu bar panel's system proxy and TUN switches respond immediately, the tray icon no longer flickers, and the menu bar rate no longer drops to zero on startup or proxy changes.
+
+### 🐛 修复 / Fixes
+
+- 点击快捷面板的系统代理或 TUN 开关后立即显示目标状态；快速连点按序合并，不再等待系统代理或内核应用完成后才更新 / The quick panel shows the target state as soon as the system proxy or TUN switch is clicked; rapid clicks coalesce in order instead of waiting for the system proxy or core to apply
+- 应用进行期间菜单栏图标保持目标状态，重绘合并到单个协程并去重，避免旧状态回写与图标调用乱序造成闪烁 / The tray keeps the expected icon while a switch is applying, and coalesces redraws onto one painter to avoid stale state and out-of-order icon updates
+- 启动和切换代理时先采集真实速率再显示，并在内核接管流量前短暂保留接口速率，不再闪现 `0 B/s` / The tray waits for a real rate sample on startup and changeover, briefly keeping the interface rate before the core takes over instead of flashing `0 B/s`
+- 系统代理切换、退出清理与 TUN 服务回滚串行收敛，避免并发应用造成状态不一致 / System proxy changes, shutdown cleanup and TUN service rollbacks now serialize and converge to the latest state
+
 ## 1.1.0
 
 小版本：Tailscale 现在可以保存官方 Tailscale 和多个 Headscale 配置，各自保留独立身份与认证密钥，随时切换而不会互相覆盖。/ A small feature release: keep Tailscale Cloud and multiple Headscale servers as separate configurations, each with its own identity and auth key, and switch between them at any time.
