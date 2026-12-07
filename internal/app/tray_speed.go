@@ -6,7 +6,10 @@ import (
 	"image"
 	"image/draw"
 	"image/png"
+	"sync"
 
+	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -36,6 +39,8 @@ func trayRate(b int64) string {
 	return fmt.Sprintf("%.2f %s", f, units[i])
 }
 
+var speedRenderMu sync.Mutex
+
 // speedIcon is the tray icon with the traffic beside it, as a PNG of
 // black on clear for a template image. muted dims the traffic when the
 // proxy is off, matching the faint tray icon.
@@ -45,22 +50,39 @@ func speedIcon(icon []byte, up, down int64, muted bool) []byte {
 		return icon
 	}
 	ih := src.Bounds().Dy()
-	textColor := ui.RGBA(0, 0, 0, 1)
+	textColor := s.RGBA(0, 0, 0, 1)
 	if muted {
-		textColor = ui.RGBA(0, 0, 0, 115.0/255.0)
+		textColor = s.RGBA(0, 0, 0, 115.0/255.0)
 	}
-	label := ui.Render(func(c *ui.Context) {
-		c.Root().Background(ui.Transparent)
-		ui.Column(c).Fill().Justify(ui.Center).Children(func() {
-			for _, l := range [][2]string{{"↑", trayRate(up)}, {"↓", trayRate(down)}} {
-				ui.Row(c).Height(9).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, l[0]).FontSize(8).FontWeight(700).TextColor(textColor)
-					ui.Spacer(c)
-					ui.Text(c, l[1]).FontSize(9).FontWeight(600).FontFeatures("tnum").TextColor(textColor).SingleLine()
-				})
-			}
+	render := func() *image.RGBA {
+		speedRenderMu.Lock()
+		defer speedRenderMu.Unlock()
+		return ui.Render(func() {
+			c := ui.Current()
+			c.Root().Style(s.Background(s.Transparent))
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Justify(s.Center)).Children(func() {
+				for _, l := range [][2]string{{"↑", trayRate(up)}, {"↓", trayRate(down)}} {
+					ui.Row().Style(s.Height(9), s.Align(s.Center)).Children(func() {
+						ui.Text(l[0]).Style(s.FontSize(8), s.FontWeight(700), s.TextColor(textColor))
+						ui.Spacer()
+						ui.Text(l[1]).Style(s.FontSize(9), s.FontWeight(600), s.FontFeatures("tnum"), s.TextColor(textColor), s.SingleLine(true))
+					})
+				}
+			})
+		}, speedLabelW, ih/2, 2)
+	}
+	var label *image.RGBA
+	// ui.Render shares package-global context/text state with window frames on the main thread.
+	if mygo.App != nil && mygo.App.IsReady() {
+		mygo.RunOnMain(func() {
+			label = render()
 		})
-	}, speedLabelW, ih/2, 2)
+		if label == nil {
+			return icon
+		}
+	} else {
+		label = render()
+	}
 	gap := 8
 	out := image.NewNRGBA(image.Rect(0, 0, ih+gap+label.Bounds().Dx(), ih))
 	draw.Draw(out, src.Bounds(), src, image.Point{}, draw.Over)

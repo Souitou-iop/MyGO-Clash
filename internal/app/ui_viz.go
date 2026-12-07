@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/mygo-clash/mygo-clash/internal/app/locales"
@@ -20,9 +21,6 @@ import (
 
 // vizState is what the drawings keep between frames.
 type vizState struct {
-	frameAt time.Time
-	dt      float32
-
 	parts  []flowPart
 	acc    map[string]float32
 	spin   float32
@@ -36,21 +34,11 @@ type flowPart struct {
 	up       bool
 }
 
-// frame advances the drawings' clock once a frame.
-func (m *mainUI) vizFrame(c *ui.Context) {
-	v := &m.viz
-	now := c.Now()
-	v.dt = float32(now.Sub(v.frameAt).Seconds())
-	if v.frameAt.IsZero() || v.dt > 0.1 || v.dt < 0 {
-		v.dt = 0
-	}
-	v.frameAt = now
-}
-
 // moving reports whether the drawings should move: the window shows, is in
 // front or may move behind, and the user did not ask for less motion.
-func (m *mainUI) moving(c *ui.Context) bool {
-	return !c.WindowHidden() && !c.Preferences().ReduceMotion && (c.WindowActive() || !m.st.UI.PauseOnBlur)
+func (m *mainUI) moving() bool {
+	c := ui.Current()
+	return !c.WindowHidden().Get() && !c.Preferences().ReduceMotion && (c.WindowActive().Get() || !m.settingsRead().UI.PauseOnBlur)
 }
 
 func clamp01(x float64) float64 { return math.Max(0, math.Min(1, x)) }
@@ -82,16 +70,14 @@ type flowNode struct {
 	blocked   bool
 }
 
-// flowView draws the connections as they flow: the busiest apps on the
-// left, the compass in the middle as the rules, their exits on the right.
-// Lanes are as thick as what they carry, dots go along them, the compass
-// turns with the traffic, and what is rejected stops at it.
-func (m *mainUI) flowView(c *ui.Context, conns []*coreapi.Connection) {
-	v, p := &m.viz, m.pal
-	if v.acc == nil {
-		v.acc, v.sumOut = map[string]float32{}, map[string]float32{}
-	}
-	// The apps by what they carry, and where most of it goes.
+type flowData struct {
+	srcs  []flowNode
+	exits []string
+	outs  map[string]int64
+	total int64
+}
+
+func computeFlowData(conns []*coreapi.Connection) flowData {
 	type agg struct {
 		rate  int64
 		n     int
@@ -153,51 +139,119 @@ func (m *mainUI) flowView(c *ui.Context, conns []*coreapi.Connection) {
 			srcs[i].exit = exits[len(exits)-1]
 		}
 	}
-	// Dots: as many as an app carries, a few at least while it is open.
-	dt := v.dt
-	for _, s := range srcs {
-		v.acc[s.name] += dt * (1.2 + 9*float32(math.Sqrt(clamp01(float64(s.rate)/2.2e6))))
-		for v.acc[s.name] > 1 {
-			v.acc[s.name]--
-			v.parts = append(v.parts, flowPart{src: s.name, dst: s.exit, v: 0.55 + float32(time.Now().UnixNano()%250)/1000, up: time.Now().UnixNano()%5 == 0})
+	return flowData{srcs: srcs, exits: exits, outs: outs, total: total}
+}
+
+// flowView draws the connections as they flow: the busiest apps on the
+// left, the compass in the middle as the rules, their exits on the right.
+// Lanes are as thick as what they carry, dots go along them, the compass
+// turns with the traffic, and what is rejected stops at it.
+func (m *mainUI) flowView(conns any) {
+	c := ui.Current()
+	m.ensure()
+	v := &m.viz
+	if v.acc == nil {
+		v.acc, v.sumOut = map[string]float32{}, map[string]float32{}
+	}
+	getConns := func() []*coreapi.Connection {
+		switch x := conns.(type) {
+		case []*coreapi.Connection:
+			return x
+		case func() []*coreapi.Connection:
+			return x()
+		case *ui.Signal[[]*coreapi.Connection]:
+			return x.Get()
+		case ui.Reader[[]*coreapi.Connection]:
+			return x.Get()
 		}
+		return nil
 	}
-	kept := v.parts[:0]
-	for _, pa := range v.parts {
-		pa.f += dt * pa.v
-		blocked := pa.dst == "REJECT" || pa.dst == "REJECT-DROP"
-		if pa.f >= 1 && blocked {
-			v.pulse = 1
-			continue
+	data := ui.NewMemoFunc(func() flowData { return computeFlowData(getConns()) }, nil)
+	box := ui.Box().Key("flow").Style(style.Grow(1), style.MinHeight(320))
+
+	step := func(dt float32) {
+		d := ui.Untrack(data.Get)
+		if dt > 0.1 || dt < 0 {
+			dt = 0
 		}
-		if pa.f < 2 && slices.ContainsFunc(srcs, func(s flowNode) bool { return s.name == pa.src }) {
-			kept = append(kept, pa)
+		for _, s := range d.srcs {
+			v.acc[s.name] += dt * (1.2 + 9*float32(math.Sqrt(clamp01(float64(s.rate)/2.2e6))))
+			for v.acc[s.name] > 1 {
+				v.acc[s.name]--
+				v.parts = append(v.parts, flowPart{src: s.name, dst: s.exit, v: 0.55 + float32(time.Now().UnixNano()%250)/1000, up: time.Now().UnixNano()%5 == 0})
+			}
 		}
-	}
-	v.parts = kept
-	for _, e := range exits {
-		v.sumOut[e] = ease(v.sumOut[e], float32(outs[e]), dt, 4)
-	}
-	v.spin += dt * (8 + 120*float32(clamp01(float64(total)/4e6)))
-	v.pulse = max(0, v.pulse-dt*6)
-	if m.moving(c) && len(srcs) > 0 {
-		c.AnimationFrame()
-	}
-	parts, spin, pulse := slices.Clone(v.parts), v.spin, v.pulse
-	exitCol := func(e string) ui.Color {
-		switch {
-		case strings.HasPrefix(e, "REJECT"):
-			return p.Danger
-		case e == "DIRECT":
-			return p.TextMuted
+		kept := v.parts[:0]
+		for _, pa := range v.parts {
+			pa.f += dt * pa.v
+			blocked := pa.dst == "REJECT" || pa.dst == "REJECT-DROP"
+			if pa.f >= 1 && blocked {
+				v.pulse = 1
+				continue
+			}
+			if pa.f < 2 && slices.ContainsFunc(d.srcs, func(s flowNode) bool { return s.name == pa.src }) {
+				kept = append(kept, pa)
+			}
 		}
-		return p.Accent
+		v.parts = kept
+		for _, e := range d.exits {
+			v.sumOut[e] = ease(v.sumOut[e], float32(d.outs[e]), dt, 4)
+		}
+		v.spin += dt * (8 + 120*float32(clamp01(float64(d.total)/4e6)))
+		v.pulse = max(0, v.pulse-dt*6)
 	}
-	box := ui.Box(c.Key("flow")).Grow(1).MinHeight(320)
+
+	var loop *ui.FrameLoop
+	startLoop := func() {
+		if loop != nil {
+			loop.Start()
+			return
+		}
+		loop = ui.OnFrame(func(f ui.Frame) bool {
+			active := ui.Untrack(func() bool {
+				return m.moving() && len(data.Get().srcs) > 0
+			})
+			if !active {
+				return false
+			}
+			step(float32(f.Delta.Seconds()))
+			box.Repaint()
+			return true
+		})
+	}
+	ui.Watch(func() bool { return m.moving() && len(data.Get().srcs) > 0 }, func(on, _ bool) {
+		if on {
+			startLoop()
+		}
+	})
+	ui.Effect(func() {
+		_ = data.Get()
+		_ = c.Theme()
+		box.Repaint()
+	})
+
 	box.Draw(func(pt *ui.Painter, r ui.Rect) {
+		p := m.palPeek()
+		d := ui.Untrack(data.Peek)
+		srcs, exits, total := d.srcs, d.exits, d.total
 		if len(srcs) == 0 {
 			return
 		}
+		parts, spin, pulse := slices.Clone(v.parts), v.spin, v.pulse
+		dangerCol := pt.Theme().Resolve(style.Palette.Danger)
+		mutedCol := pt.Theme().Resolve(style.Palette.TextMuted)
+		accentCol := pt.Theme().Resolve(style.Palette.Accent)
+		textCol := pt.Theme().Resolve(style.Palette.Text)
+		exitCol := func(e string) style.Color {
+			switch {
+			case strings.HasPrefix(e, "REJECT"):
+				return dangerCol
+			case e == "DIRECT":
+				return mutedCol
+			}
+			return accentCol
+		}
+
 		lx := r.X + max(190, r.W*0.3)
 		rx := r.X + r.W - max(170, r.W*0.26)
 		hx, hy := (lx+rx)/2, r.Y+r.H/2
@@ -220,7 +274,7 @@ func (m *mainUI) flowView(c *ui.Context, conns []*coreapi.Connection) {
 		}
 		for i, s := range srcs {
 			w := 1 + 5*float32(math.Sqrt(clamp01(float64(s.rate)/2.2e6)))
-			pt.StrokePath(curve(in(i)), w, p.TextMuted.Alpha(0.22))
+			pt.StrokePath(curve(in(i)), w, mutedCol.Alpha(0.22))
 		}
 		for j, e := range exits {
 			w := 1 + 6*float32(math.Sqrt(clamp01(float64(v.sumOut[e])/2.6e6)))
@@ -257,7 +311,7 @@ func (m *mainUI) flowView(c *ui.Context, conns []*coreapi.Connection) {
 		pt.FillPath(ring, p.Card)
 		col := p.BorderStrong
 		if pulse > 0 {
-			col = p.Danger.Alpha(0.3 + pulse*0.7)
+			col = dangerCol.Alpha(0.3 + pulse*0.7)
 		}
 		pt.StrokePath(ring, 1, col)
 		for k := 0; k < 24; k++ {
@@ -270,13 +324,15 @@ func (m *mainUI) flowView(c *ui.Context, conns []*coreapi.Connection) {
 			pt.StrokePath((&ui.Path{}).MoveTo(hx+cs*r0, hy+sn*r0).LineTo(hx+cs*r1, hy+sn*r1), 1, p.BorderStrong)
 		}
 		drawCompass(pt, hx, hy, hr*2.25, compassLook{Turn: spin})
-		rt := ui.Span{Text: fmtRate(total), Size: 11, Weight: 500, Color: p.TextMuted, Features: "tnum"}
-		w, _ := pt.MeasureText(0, rt)
-		pt.RichText(hx-w/2, hy+hr+18, 0, rt)
+		rtStyle := style.Of(style.FontSize(11), style.FontWeight(500), style.FontFeatures("tnum"))
+		rtl := pt.ShapeText(fmtRate(total), rtStyle, 0)
+		pt.Text(rtl, hx-rtl.Width/2, hy+hr+18, mutedCol)
+
 		// The names.
 		fit := func(s string, size, width float32) string {
+			st := style.FontSize(size)
 			for len([]rune(s)) > 4 {
-				if w, _ := pt.MeasureText(0, ui.Span{Text: s, Size: size}); w <= width {
+				if l := pt.ShapeText(s, st, 0); l.Width <= width {
 					return s
 				}
 				rs := []rune(s)
@@ -286,23 +342,28 @@ func (m *mainUI) flowView(c *ui.Context, conns []*coreapi.Connection) {
 		}
 		for i, s := range srcs {
 			y := sy(i)
-			pt.RichText(r.X+4, y-16, 0, ui.Span{Text: fit(s.name, 12.5, lx-r.X-90), Size: 12.5, Weight: 600, Color: p.Text})
-			pt.RichText(r.X+4, y+1, 0, ui.Span{Text: fit(s.sub, 11, lx-r.X-90), Size: 11, Color: p.TextMuted})
-			rate := ui.Span{Text: fmtRate(s.rate), Size: 11, Weight: 500, Color: p.Text2, Features: "tnum"}
+			nameL := pt.ShapeText(fit(s.name, 12.5, lx-r.X-90), style.Of(style.FontSize(12.5), style.FontWeight(600)), 0)
+			pt.Text(nameL, r.X+4, y-16, textCol)
+			subL := pt.ShapeText(fit(s.sub, 11, lx-r.X-90), style.Of(style.FontSize(11)), 0)
+			pt.Text(subL, r.X+4, y+1, mutedCol)
 			if s.blocked {
-				rate = ui.Span{Text: "×", Size: 12, Weight: 600, Color: p.Danger}
+				rl := pt.ShapeText("×", style.Of(style.FontSize(12), style.FontWeight(600)), 0)
+				pt.Text(rl, lx-10-rl.Width, y-rl.Height/2, dangerCol)
+			} else {
+				rl := pt.ShapeText(fmtRate(s.rate), style.Of(style.FontSize(11), style.FontWeight(500), style.FontFeatures("tnum")), 0)
+				pt.Text(rl, lx-10-rl.Width, y-rl.Height/2, p.Text2)
 			}
-			w, h := pt.MeasureText(0, rate)
-			pt.RichText(lx-10-w, y-h/2, 0, rate)
 		}
 		for j, e := range exits {
 			y := ey(j)
 			dot := (&ui.Path{}).Circle(rx+1, y, 4)
 			pt.FillPath(dot, p.Card)
 			pt.StrokePath(dot, 1.6, exitCol(e))
-			pt.RichText(rx+14, y-16, 0, ui.Span{Text: fit(e, 12.5, r.X+r.W-rx-20), Size: 12.5, Weight: 600, Color: p.Text})
+			el := pt.ShapeText(fit(e, 12.5, r.X+r.W-rx-20), style.Of(style.FontSize(12.5), style.FontWeight(600)), 0)
+			pt.Text(el, rx+14, y-16, textCol)
 			if !strings.HasPrefix(e, "REJECT") {
-				pt.RichText(rx+14, y+1, 0, ui.Span{Text: fmtRate(int64(v.sumOut[e])), Size: 11, Color: p.TextMuted, Features: "tnum"})
+				rl := pt.ShapeText(fmtRate(int64(v.sumOut[e])), style.Of(style.FontSize(11), style.FontFeatures("tnum")), 0)
+				pt.Text(rl, rx+14, y+1, mutedCol)
 			}
 		}
 	})

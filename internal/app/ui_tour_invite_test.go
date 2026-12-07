@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/mygo-clash/mygo-clash/internal/app/locales"
@@ -21,13 +22,15 @@ func TestTourInviteMark(t *testing.T) {
 		// The launch is counted already: nothing is saved in the test.
 		m.st.UI.TourInvites = config.TourInviteLaunches
 		m.tour = tourInvite{decided: true, on: inviting}
-		tt := ui.NewTester(func(c *ui.Context) {
+		tt := ui.NewTester(func() {
 			m.frame++
 			m.pal = mainPalette(false, false, "", "")
-			ui.Column(c).Fill().Children(func() { m.sidebar(c) })
+			m.ensure()
+			m.palSig.Set(m.pal)
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() { m.sidebar() })
 		}, 400, 700)
 		tt.Advance(100 * time.Millisecond)
-		mark, ok := tt.Access("MyGO-Clash")
+		mark, ok := tt.AccessNamed("MyGO-Clash")
 		if !ok {
 			t.Fatal("no mark")
 		}
@@ -35,7 +38,7 @@ func TestTourInviteMark(t *testing.T) {
 			t.Errorf("inviting %v: the mark's tip is %q", inviting, mark.Description)
 		}
 		b := mark.Bounds
-		tt.ClickAt(b.X+b.W/2, b.Y+b.H/2)
+		tt.ClickAt(ui.Point{X: b.X + b.W/2, Y: b.Y + b.H/2})
 		tt.Advance(50 * time.Millisecond)
 		if m.onb.open != inviting {
 			t.Errorf("inviting %v: a press opened the guide: %v", inviting, m.onb.open)

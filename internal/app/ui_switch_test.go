@@ -4,34 +4,37 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // paneView is a segmented control and the panes it switches: the first
 // tall, the second short.
-func paneView(m *mainUI, sel *int) func(c *ui.Context) {
-	return func(c *ui.Context) {
+func paneView(m *mainUI, sel *ui.Signal[int]) func() {
+	return func() {
 		m.frame++
 		m.pal = mainPalette(false, false, "", "")
-		ui.Column(c).Fill().Padding(20).Gap(12).Children(func() {
-			m.segmentedOf(c, "seg", sel, false, "One", "Two")
-			m.switchPane(c, "pane", *sel, 8, func() {
-				if *sel == 0 {
+		m.ensure()
+		m.palSig.Set(m.pal)
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(20), style.Gap(12)).Children(func() {
+			m.segmented("seg", sel, nil, "One", "Two")
+			m.switchPane("pane", sel, 8, func() {
+				ui.Show(func() bool { return sel.Get() == 0 }, func() {
 					for _, s := range []string{"Alpha", "a2", "a3", "a4", "a5", "a6"} {
-						ui.Text(c, s).Height(30)
+						ui.Text(s).Style(style.Height(30))
 					}
-					return
-				}
-				ui.Text(c, "Beta").Height(30)
+				}, func() {
+					ui.Text("Beta").Style(style.Height(30))
+				})
 			})
-			ui.Text(c, "After")
+			ui.Text("After")
 		})
 	}
 }
 
 func TestSwitchPaneSlidesFromItsSide(t *testing.T) {
-	m, sel := &mainUI{}, 0
-	tt := ui.NewTester(paneView(m, &sel), 400, 600)
+	m, sel := &mainUI{}, ui.NewSignal(0)
+	tt := ui.NewTester(paneView(m, sel), 400, 600)
 	tt.Frame()
 	rest, _ := tt.Find("Alpha")
 	after0, _ := tt.Find("After")
@@ -76,8 +79,8 @@ func TestSwitchPaneSlidesFromItsSide(t *testing.T) {
 }
 
 func TestSwitchPaneLessMotion(t *testing.T) {
-	m, sel := &mainUI{}, 0
-	tt := ui.NewTester(paneView(m, &sel), 400, 600)
+	m, sel := &mainUI{}, ui.NewSignal(0)
+	tt := ui.NewTester(paneView(m, sel), 400, 600)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	tt.Frame()
 	rest, _ := tt.Find("Alpha")
@@ -91,14 +94,16 @@ func TestSwitchPaneLessMotion(t *testing.T) {
 }
 
 func TestSwitchFillSides(t *testing.T) {
-	m, sel := &mainUI{}, 0
-	tt := ui.NewTester(func(c *ui.Context) {
+	m, sel := &mainUI{}, ui.NewSignal(0)
+	tt := ui.NewTester(func() {
 		m.frame++
 		m.pal = mainPalette(true, false, "", "")
-		ui.Column(c).Fill().Padding(20).Gap(12).Children(func() {
-			m.tabs(c, "tabs", &sel, "One", "Two")
-			m.switchFill(c, "pane", sel, func() {
-				ui.Text(c, []string{"Alpha", "Beta"}[sel])
+		m.ensure()
+		m.palSig.Set(m.pal)
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(20), style.Gap(12)).Children(func() {
+			m.tabs("tabs", sel, nil, "One", "Two")
+			m.switchFill("pane", sel, func() {
+				ui.Text(func() string { return []string{"Alpha", "Beta"}[sel.Get()] })
 			})
 		})
 	}, 400, 300)

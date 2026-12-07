@@ -1,8 +1,10 @@
 package app
 
 import (
+	"slices"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/mygo-clash/mygo-clash/internal/app/locales"
@@ -22,63 +24,127 @@ var (
 	// easeBack overshoots a little: a bar growing, a node picked.
 	easeBack = ui.CubicBezier(0.2, 0.8, 0.3, 1.2)
 
-	// hoverFade fades the colors and shadows of what the pointer is over,
-	// and nothing else, so that a button does not drift as the layout
-	// moves.
-	hoverFade = ui.ElementTransition{Colors: true, Shadows: true, Duration: 120 * time.Millisecond}
-	// pageIn rises a page in as it comes; labelIn fades a label in as the
-	// sidebar opens, once it has room for it.
-	pageIn  = ui.ElementTransition{Enter: &ui.Motion{Y: 6}, Colors: true, Duration: 200 * time.Millisecond, Ease: easeOut}
-	labelIn = ui.ElementTransition{Enter: &ui.Motion{}, Colors: true, Animation: &ui.Animation{Duration: 200 * time.Millisecond, Delay: 100 * time.Millisecond}}
-	// tabIn rises a settings tab in: its scroll, which each tab has anew.
-	tabIn = ui.ElementTransition{Enter: &ui.Motion{Y: 4}, Colors: true, Duration: 200 * time.Millisecond}
-	// reflow glides the cards of a grid to their places, and grows the
-	// new ones in.
-	reflow = ui.ElementTransition{Position: true, Size: true, Animation: &ui.Animation{Duration: 320 * time.Millisecond, Ease: easeStd}, Enter: &ui.Motion{Scale: 0.97}}
-	// tileMotion fades a node's colors and glides it as its group is
-	// sorted again.
-	tileMotion = ui.ElementTransition{Position: true, Colors: true, Shadows: true, Animation: &ui.Animation{Duration: 320 * time.Millisecond, Ease: easeStd}}
-	// numRoll rolls the digits of a number that change.
-	numRoll = ui.ContentTransition{Numeric: true}
-	// noticeIn grows a notice in where it shows, and folds it away as it
-	// goes: a banner, a line of what went wrong.
-	noticeIn = ui.ElementTransition{Enter: &ui.Motion{Collapse: true}, Exit: &ui.Motion{Collapse: true}, Colors: true, Animation: &ui.Animation{Duration: 220 * time.Millisecond, Ease: easeStd}}
-	// checkIn pops a check mark in as its item is chosen.
-	checkIn = ui.ElementTransition{Enter: &ui.Motion{Scale: 0.4}, Exit: &ui.Motion{Scale: 0.4}, Animation: &ui.Animation{Spring: ui.SpringOptions{Duration: 350 * time.Millisecond, Bounce: 0.35}}}
 	// pressSpring scales a button pressed and let go.
 	pressSpring = ui.Animation{Spring: ui.SpringOptions{Stiffness: 600, Damping: 32}}
+
+	// hoverFade fades the colors and shadows of what the pointer is over,
+	// and nothing else, so that a button does not drift as the layout moves.
+	hoverFade = ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 120 * time.Millisecond}, Colors: true, Shadow: true})
+
+	// pressableAttr gives an interactive element hover/color fades and press give.
+	pressableAttr = style.Of(
+		style.Pressed(style.Scale(0.97)),
+		ui.Animate(&ui.Transition{Animation: pressSpring, Colors: true, Shadow: true, Pose: true}),
+	)
+
+	// pageIn rises a page in as it comes.
+	pageIn = style.Of(
+		ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 200 * time.Millisecond, Ease: easeOut}, Colors: true, Pose: true}),
+		style.Enter(style.Opacity(0), style.Y(6)),
+	)
+
+	// labelIn fades a label in as the sidebar opens, once it has room for it.
+	labelIn = style.Of(
+		ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 200 * time.Millisecond, Delay: 100 * time.Millisecond}, Colors: true, Opacity: true}),
+		style.Enter(style.Opacity(0)),
+	)
+
+	// tabIn rises a settings tab in: its scroll, which each tab has anew.
+	tabIn = style.Of(
+		ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 200 * time.Millisecond}, Colors: true, Pose: true}),
+		style.Enter(style.Opacity(0), style.Y(4)),
+	)
+
+	// reflow glides the cards of a grid to their places, and grows the new ones in.
+	reflow = reflowAttr(true, 0.97, 0, 0)
+
+	// gridReflow, gridReflowOut, and gridNodeMotion keep enter/exit and color
+	// transitions for grids whose card movement and height are driven by gridFlip
+	// so window-resize glides also animate while resizing.
+	gridReflow     = reflowAttr(false, 0.97, 0, 0)
+	gridReflowOut  = reflowAttr(false, 0.97, 0.96, 180*time.Millisecond)
+	gridNodeMotion = reflowAttr(false, 0.94, 0.94, 160*time.Millisecond)
+
+	// numRoll rolls the digits of a number that change.
+	numRoll = ui.ContentTransition{Numeric: true}
+
+	// noticeIn grows a notice in where it shows, and folds it away as it goes.
+	noticeIn = style.Of(
+		ui.Animate(&ui.Transition{Colors: true, Pose: true, Animation: ui.Animation{Duration: 220 * time.Millisecond, Ease: easeStd}}),
+		style.Enter(style.Opacity(0), style.Collapse(true)),
+		style.Exit(style.Opacity(0), style.Collapse(true)),
+	)
+
+	// checkIn pops a check mark in as its item is chosen.
+	checkIn = style.Of(
+		ui.Animate(&ui.Transition{Animation: ui.Animation{Spring: ui.SpringOptions{Duration: 350 * time.Millisecond, Bounce: 0.35}}}),
+		style.Enter(style.Opacity(0), style.Scale(0.4)),
+		style.Exit(style.Opacity(0), style.Scale(0.4)),
+	)
+
+	// revealIn brings content in as it arrives in place of its skeleton.
+	revealIn = style.Of(
+		ui.Animate(&ui.Transition{Colors: true, Pose: true, Animation: ui.Animation{Duration: 300 * time.Millisecond}, ExitDuration: 150 * time.Millisecond}),
+		style.Enter(style.Opacity(0), style.Y(3)),
+		style.Exit(style.Opacity(0)),
+	)
+
+	// unveil brings a flag in and out as the values beside it show and hide.
+	unveil = style.Of(
+		ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 240 * time.Millisecond, Ease: easeOut}}),
+		style.Enter(style.Opacity(0), style.Scale(0.6), style.Collapse(true)),
+		style.Exit(style.Opacity(0), style.Scale(0.6), style.Collapse(true)),
+	)
+
+	// flagFadeAttr fades a masked flag's picture in and out over its block.
+	flagFadeAttr = style.Of(
+		ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 220 * time.Millisecond, Ease: easeOut}}),
+		style.Enter(style.Opacity(0), style.Scale(0.8)),
+		style.Exit(style.Opacity(0), style.Scale(0.8)),
+	)
+
+	// collapseAttr folds a panel in and out smoothly along its parent's axis.
+	collapseAttr = style.Of(
+		ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: collapseDur, Ease: easeStd}}),
+		style.Enter(style.Opacity(0), style.Collapse(true)),
+		style.Exit(style.Opacity(0), style.Collapse(true)),
+	)
+
+	// listRow is how a row of a short list comes and goes as it is filtered or changes.
+	listRow = style.Of(
+		ui.Animate(&ui.Transition{Position: true, Colors: true, Animation: ui.Animation{Duration: 240 * time.Millisecond, Ease: easeStd}, ExitDuration: 200 * time.Millisecond}),
+		style.Enter(style.Opacity(0), style.Collapse(true)),
+		style.Exit(style.Opacity(0), style.Collapse(true)),
+	)
 )
 
 // pressable gives b the feel of a button: its colors fade as the pointer
 // comes and goes, and it gives under a press.
 func pressable(b ui.Element) ui.Element {
-	s := float32(1)
-	if b.Pressed() {
-		s = 0.97
-	}
-	return b.AnimatePose(ui.Pose{Scale: s}, pressSpring).Transition(hoverFade)
+	return b.Style(pressableAttr)
 }
 
-// enterPose poses e at from in the first frame it is built and at its
-// place after, so that it comes in from there (AnimatePose shows the first
-// pose at once).
-func enterPose(c *ui.Context, e ui.Element, from ui.Pose, a ui.Animation) {
-	entered := ui.Local(e, "entered", func() bool { return false })
-	p := ui.Pose{}
-	if !*entered {
-		p, *entered = from, true
-		c.Invalidate()
+// enterPose poses e at from on mount and animates it to its resting pose.
+func enterPose(e ui.Element, from style.Transform, a ui.Animation) {
+	c := ui.Current()
+	if c.Preferences().ReduceMotion {
+		return
 	}
-	e.AnimatePose(p, a)
-}
-
-// modalState is where a dialog of the main window is in its coming and
-// going.
-type modalState struct {
-	frame   uint64        // the last frame that built it
-	shown   bool          // open in that frame
-	closing time.Time     // when it closed, while it pops out
-	out     time.Duration // how long it takes to go
+	sc := from.Scale
+	if sc == 0 {
+		sc = 1
+	}
+	x := ui.NewAnimated(from.X, a)
+	y := ui.NewAnimated(from.Y, a)
+	scale := ui.NewAnimated(sc, a)
+	rot := ui.NewAnimated(from.Rotate, a)
+	e.Style(ui.LivePose(ui.AnimatedPose{X: x, Y: y, Scale: scale, Rotate: rot}))
+	c.Post(func() {
+		x.Set(0)
+		y.Set(0)
+		scale.Set(1)
+		rot.Set(0)
+	})
 }
 
 const (
@@ -89,216 +155,143 @@ const (
 	modalHomeOut = 220 * time.Millisecond
 )
 
-// modal is ui.Modal with the pages' motion: the window dims in, and the
-// dialog pops in from a little below; it pops out as it closes, while its
-// caller keeps calling modal (those that stop calling it once closed lose
-// only the way out).
-func (m *mainUI) modal(c *ui.Context, key any, open *bool, fn func()) ui.Element {
-	return m.modalFrom(c, key, open, ui.Rect{}, fn)
+// modal shows fn in a centered modal dialog while open is true.
+func (m *mainUI) modal(key any, open *ui.Signal[bool], fn func()) {
+	m.modalPanel(key, open, nil, func(ui.Element) { fn() })
 }
 
 // modalFrom is modal for a dialog that a control opens: the dialog grows
-// out of from, the control's box in the window, and shrinks back into it
-// as it closes. An empty from is modal's own motion.
-func (m *mainUI) modalFrom(c *ui.Context, key any, open *bool, from ui.Rect, fn func()) ui.Element {
-	if m.modals == nil {
-		m.modals = map[any]*modalState{}
-	}
-	st := m.modals[key]
-	if st == nil || st.frame+1 < m.frame {
-		st = &modalState{}
-		m.modals[key] = st
-	}
-	st.frame = m.frame
-	homed := from.W > 0 && from.H > 0
-	if st.out == 0 || *open {
-		st.out = modalOut
-		if homed {
-			st.out = modalHomeOut
-		}
-	}
-	closing := false
-	switch {
-	case *open:
-		st.shown, st.closing = true, time.Time{}
-	case st.shown:
-		st.shown, st.closing = false, c.Now()
-		closing = true
-	case !st.closing.IsZero() && c.Now().Sub(st.closing) < st.out:
-		closing = true
-	default:
-		return ui.Element{}
-	}
-	shown := true
-	ptr := open
-	if closing {
-		ptr = &shown
-		c.After(st.out - c.Now().Sub(st.closing))
-	}
-	p := m.pal
-	w, h := c.Size()
-	// The dialog sits in the middle of the window: from there to the
-	// control, and as small as it about is.
-	home := ui.Pose{Y: 6, Scale: 0.985, Fade: 1}
-	if homed {
-		home = ui.Pose{
-			X:     from.X + from.W/2 - w/2,
-			Y:     from.Y + from.H/2 - h/2,
-			Scale: max(0.08, min(0.5, from.W/max(w-40, 1))),
-			Fade:  1,
-		}
-	}
-	return ui.DialogBase(c.Key(key), ptr, func(back, panel ui.Element) {
-		target := float32(1)
-		// The backdrop fades from clear: its first target is where it
-		// starts.
-		if first := ui.Local(back, "first", func() bool { return true }); *first || closing {
-			*first, target = false, 0
-			c.Invalidate()
-		}
-		fade := back.AnimateTo("fade", target, ui.Animation{Duration: st.out, NonMotion: true})
-		back.Background(ui.RGBA(0, 0, 0, 0.4*fade))
-		panel.Padding(20).Gap(12).Radius(10).Background(p.Theme.Background).
-			MaxWidth(w-40).MaxHeight(h-40).
-			Shadow(0, 10, 30, 0, ui.RGBA(0, 0, 0, 0.3))
-		switch {
-		case closing && homed:
-			back.IgnoreInput(true)
-			panel.TransformOrigin(0.5, 0.5)
-			panel.AnimatePose(home, ui.Animation{Duration: st.out, Ease: ui.CubicBezier(0.4, 0, 0.8, 0.4)})
-		case closing:
-			back.IgnoreInput(true)
-			panel.AnimatePose(ui.Pose{Y: 4, Scale: 0.985, Fade: 1}, ui.Animation{Duration: st.out, Ease: ui.EaseIn})
-		case homed:
-			panel.TransformOrigin(0.5, 0.5)
-			enterPose(c, panel, home, ui.Animation{Duration: modalHome, Ease: easeStd})
-		default:
-			enterPose(c, panel, home, ui.Animation{Duration: 180 * time.Millisecond, Ease: easeOut})
-		}
-		fn()
-	})
+// out of from(), the control's box in the window, and shrinks back into it.
+func (m *mainUI) modalFrom(key any, open *ui.Signal[bool], from func() ui.Rect, fn func()) {
+	m.modalPanel(key, open, from, func(ui.Element) { fn() })
 }
 
-// collapseState is where a folding panel is in its going.
-type collapseState struct {
-	frame   uint64
-	open    bool
-	closing time.Time
+// modalPanel shows fn in a modal dialog, passing the panel element to fn so
+// callers can attach OverlayShortcut or OnPressOutside handlers.
+func (m *mainUI) modalPanel(key any, open *ui.Signal[bool], from func() ui.Rect, fn func(panel ui.Element)) {
+	ui.DialogBase(open, func(back, panel ui.Element) {
+		c := ui.Current()
+		sz := c.Size().Peek()
+		w, h := sz.Width, sz.Height
+		back.Style(style.Background(style.RGBA(0, 0, 0, 0.4)))
+		var r ui.Rect
+		if from != nil {
+			r = from()
+		}
+		homed := r.W > 0 && r.H > 0
+		var anim style.Attr
+		if homed {
+			dx := r.X + r.W/2 - w/2
+			dy := r.Y + r.H/2 - h/2
+			sc := max(0.08, min(0.5, r.W/max(w-40, 1)))
+			anim = style.Of(
+				ui.Animate(&ui.Transition{
+					Animation:    ui.Animation{Duration: modalHome, Ease: easeStd},
+					ExitDuration: modalHomeOut,
+					ExitEase:     ui.CubicBezier(0.4, 0, 0.8, 0.4),
+				}),
+				style.Enter(style.Opacity(0), style.X(dx), style.Y(dy), style.Scale(sc)),
+				style.Exit(style.Opacity(0), style.X(dx), style.Y(dy), style.Scale(sc)),
+			)
+		} else {
+			anim = style.Of(
+				ui.Animate(&ui.Transition{
+					Animation:    ui.Animation{Duration: 180 * time.Millisecond, Ease: easeOut},
+					ExitDuration: modalOut,
+					ExitEase:     ui.EaseIn,
+				}),
+				style.Enter(style.Opacity(0), style.Y(6), style.Scale(0.985)),
+				style.Exit(style.Opacity(0), style.Y(4), style.Scale(0.985)),
+			)
+		}
+		panel.Key(key).Style(
+			style.Padding(20), style.Gap(12), style.Radius(10),
+			style.Background(m.cBg),
+			style.MaxWidth(func() style.Length { return style.Px(c.Size().Get().Width - 40) }),
+			style.MaxHeight(func() style.Length { return style.Px(c.Size().Get().Height - 40) }),
+			style.Shadow(style.BoxShadow{Y: 10, Blur: 30, Color: style.RGBA(0, 0, 0, 0.3)}),
+			anim,
+		)
+		fn(panel)
+	})
 }
 
 const collapseDur = 260 * time.Millisecond
 
-// collapse shows fn's elements while open, growing in and folding away
-// as open changes, with the content fading, and the elements after it
-// following: a row of settings that a switch turns on.
-func (m *mainUI) collapse(c *ui.Context, key string, open bool, fn func()) {
-	m.fold(c, key, open, false, fn)
+// collapse shows fn's elements while open, growing in and folding away.
+func (m *mainUI) collapse(key string, open any, fn func()) {
+	ui.Show(func() bool { return readBool(open) }, func() {
+		ui.Column().Key("collapse-" + key).Style(style.Gap(12), style.Overflow(style.Clip), collapseAttr).Children(fn)
+	})
 }
 
-// collapseInline is a collapse along a row: what a switch shows beside
-// itself, as the minutes it waits, growing in from nothing wide.
-func (m *mainUI) collapseInline(c *ui.Context, key string, open bool, fn func()) {
-	m.fold(c, key, open, true, fn)
+// collapseInline is a collapse along a row: what a switch shows beside itself.
+func (m *mainUI) collapseInline(key string, open any, fn func()) {
+	ui.Show(func() bool { return readBool(open) }, func() {
+		ui.Row().Key("collapse-" + key).Style(style.Gap(8), style.Align(style.Center), style.Overflow(style.Clip), style.NoShrink(true), collapseAttr).Children(fn)
+	})
 }
 
-func (m *mainUI) fold(c *ui.Context, key string, open, inline bool, fn func()) {
-	if m.collapses == nil {
-		m.collapses = map[string]*collapseState{}
-	}
-	st := m.collapses[key]
-	fresh := st == nil || st.frame+1 < m.frame
-	if fresh {
-		st = &collapseState{open: open}
-		m.collapses[key] = st
-	}
-	st.frame = m.frame
-	switch {
-	case open:
-		st.closing = time.Time{}
-	case st.open:
-		st.closing = c.Now()
-	}
-	st.open = open
-	if !open && (st.closing.IsZero() || c.Now().Sub(st.closing) >= collapseDur) {
-		return
-	}
-	a := ui.Animation{Duration: collapseDur, Ease: easeStd}
-	var box ui.Element
-	if inline {
-		box = ui.Row(c.Key("collapse-" + key)).Gap(8).AlignItems(ui.Center).Clip().Shrink(0)
-		box.Transition(ui.ElementTransition{Enter: &ui.Motion{Collapse: true}, Animation: &a, Width: true})
-	} else {
-		box = ui.Column(c.Key("collapse-" + key)).Gap(12).Clip()
-		box.Transition(ui.ElementTransition{Enter: &ui.Motion{Collapse: true}, Animation: &a, Height: true})
-	}
-	if !open {
-		// Folding: the panel shrinks to nothing as its content fades, and
-		// goes once it is there.
-		c.After(collapseDur - c.Now().Sub(st.closing))
-		if inline {
-			box.Width(0)
-		} else {
-			box.Height(0)
-		}
-		box.IgnoreInput(true)
-	}
-	box.Opacity(box.AnimateTo("fade", b2f(open), ui.Animation{Duration: collapseDur, NonMotion: true}))
-	box.Children(fn)
-}
-
-// collapseRows is a collapse among the rows of a settings box, with the
-// hairlines between its own rows.
-func (m *mainUI) collapseRows(c *ui.Context, key string, open bool, fn func()) {
-	m.collapse(c, key, open, func() { ui.Column(c).Dividers(1, m.pal.Border).Children(fn) })
+// collapseRows is a collapse among the rows of a settings box, with hairlines.
+func (m *mainUI) collapseRows(key string, open any, fn func()) {
+	m.collapse(key, open, func() {
+		ui.Column().Dividers(style.Rule{Width: 1, Color: style.Palette.Border}).Children(fn)
+	})
 }
 
 // pickPose gives a node's tile its press, the fade of its colors, and a
 // small pop as it becomes the one chosen.
-func pickPose(c *ui.Context, tile ui.Element, active, list, settled bool) {
-	was := ui.Local(tile, "active", func() bool { return active })
-	switch {
-	case active && !*was:
-		s := float32(0.96)
-		if list {
-			s = 0.98
+func pickPose(tile ui.Element, active func() bool, list bool) {
+	pop := ui.NewAnimated(1, ui.Animation{Spring: ui.SpringOptions{Duration: 450 * time.Millisecond, Bounce: 0.35}})
+	first := true
+	ui.Watch(active, func(on, prev bool) {
+		if first {
+			first = false
+			return
 		}
-		tile.AnimatePose(ui.Pose{Scale: s}, ui.Animation{Duration: time.Millisecond})
-		c.Invalidate()
-	case tile.Pressed():
-		tile.AnimatePose(ui.Pose{Scale: 0.97}, pressSpring)
-	default:
-		tile.AnimatePose(ui.Pose{}, ui.Animation{Spring: ui.SpringOptions{Duration: 450 * time.Millisecond, Bounce: 0.35}})
-	}
-	*was = active
-	if settled {
-		tile.Transition(tileMotion)
-	} else {
-		tile.Transition(hoverFade)
-	}
-}
-
-// freshState notices a delay landing.
-type freshState struct {
-	d       int
-	loading bool
-	run     uint64
+		if on && !prev {
+			s := float32(0.96)
+			if list {
+				s = 0.98
+			}
+			pop.Jump(s)
+			pop.Set(1)
+		}
+	})
+	tile.Style(
+		style.Pressed(style.Scale(0.97)),
+		ui.LivePose(ui.AnimatedPose{Scale: pop}),
+	)
 }
 
 // freshDelay plays the landing of a delay measured: the number drops into
-// place from a little above, brighter and larger, as it is measured, or
-// as it changes.
-func freshDelay(e ui.Element, d int, loading bool) {
-	st := ui.Local(e, "fresh", func() freshState { return freshState{d: d, loading: loading} })
-	if !loading && (st.loading || st.d != d) {
-		st.run++
+// place from a little above, brighter and larger, as it is measured or changes.
+func freshDelay(e ui.Element, d func() int, loading func() bool) {
+	c := ui.Current()
+	kf := ui.NewAnimated(1, ui.Animation{Duration: 600 * time.Millisecond, Ease: easeOut})
+	frames := []ui.Keyframe{{Value: 0}, {At: 600 * time.Millisecond, Value: 1, Ease: easeOut}}
+	type delaySnap struct {
+		d       int
+		loading bool
 	}
-	st.d, st.loading = d, loading
-	if st.run == 0 || loading {
-		return
-	}
-	k := e.Keyframes("fresh", []ui.Keyframe{{Value: 0}, {At: 600 * time.Millisecond, Value: 1, Ease: easeOut}}, ui.KeyframeOptions{Run: st.run})
-	s := 1 + 0.15*(1-k)
-	e.Opacity(0.2+0.8*k).Translate(0, -4*(1-k)).Scale(s, s)
+	first := true
+	ui.Watch(func() delaySnap { return delaySnap{d(), loading()} }, func(cur, prev delaySnap) {
+		if first {
+			first = false
+			return
+		}
+		if !cur.loading && (prev.loading || prev.d != cur.d) && !c.Preferences().ReduceMotion {
+			kf.Play(frames)
+		}
+	})
+	e.Style(
+		ui.LiveOpacity(func() float32 { return 0.2 + 0.8*kf.Get() }),
+		ui.LivePose(func() style.Transform {
+			k := kf.Get()
+			sc := 1 + 0.15*(1-k)
+			return style.Transform{Y: -4 * (1 - k), Scale: sc}
+		}),
+	)
 }
 
 func b2f(b bool) float32 {
@@ -310,242 +303,348 @@ func b2f(b bool) float32 {
 
 // toasts shows the window's toasts in the app's look: each slides in from
 // the side, and slides out and folds as it goes, the others closing up.
-func (m *mainUI) toasts(c *ui.Context) {
-	p := m.pal
+func (m *mainUI) toasts() {
+	c := ui.Current()
 	dir := float32(1)
 	if c.Direction() == ui.RightToLeft {
 		dir = -1
 	}
-	motion := ui.ElementTransition{
-		Enter: &ui.Motion{X: 16 * dir}, Exit: &ui.Motion{X: 16 * dir, Collapse: true},
-		Position: true, Duration: 200 * time.Millisecond, ExitDuration: 260 * time.Millisecond, Ease: easeOut,
-	}
-	ui.ToastViewportBase(c, func(viewport ui.Element, toasts []ui.Toast) {
-		viewport.Padding(16).AlignItems(ui.End).Gap(8)
-		for _, t := range toasts {
-			toast := ui.ToastBase(c, t)
-			icon, col := icInfo, p.AccentFg
-			switch t.Type {
-			case "success":
-				icon, col = icCircleCheck, p.Success
-			case "warning":
-				icon, col = icAlertTriangle, p.Warning
-			case "error":
-				icon, col = icAlertTriangle, p.Danger
+	motion := style.Of(
+		ui.Animate(&ui.Transition{
+			Position:     true,
+			Animation:    ui.Animation{Duration: 200 * time.Millisecond, Ease: easeOut},
+			ExitDuration: 260 * time.Millisecond,
+		}),
+		style.Enter(style.Opacity(0), style.X(16*dir)),
+		style.Exit(style.Opacity(0), style.X(16*dir), style.Collapse(true)),
+	)
+	ui.ToastViewportBase(func(viewport ui.Element) {
+		viewport.Style(style.Padding(16), style.Align(style.End), style.Gap(8))
+	}, func(t ui.ToastParts) {
+		icon, col := icInfo, m.cAccentFg
+		switch t.Type {
+		case "success":
+			icon, col = icCircleCheck, func() style.Color { return style.Palette.Success }
+		case "warning":
+			icon, col = icAlertTriangle, func() style.Color { return style.Palette.Warning }
+		case "error":
+			icon, col = icAlertTriangle, func() style.Color { return style.Palette.Danger }
+		}
+		t.Root.Style(
+			style.Direction(style.Horizontal), style.Gap(10), style.Padding(10, 12),
+			style.Width(340), style.Radius(14), style.Background(m.cCard),
+			style.Align(style.Start),
+			style.Shadow(style.BoxShadow{Y: 6, Blur: 20, Color: style.RGBA(0, 0, 0, 0.18)}),
+			motion,
+		)
+		ui.Icon(icon).Style(style.FontSize(16), style.TextColor(col), style.NoShrink(true))
+		ui.Column().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Gap(3)).Children(func() {
+			ui.Text(t.Title).Style(style.FontSize(13), style.FontWeight(600))
+			if t.Description != "" {
+				ui.Text(t.Description).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
 			}
-			toast.Root.Row().Gap(10).Padding(10, 12).Width(340).Radius(14).Background(p.Card).
-				AlignItems(ui.Start).Shadow(0, 6, 20, 0, ui.RGBA(0, 0, 0, 0.18)).Transition(motion)
-			toast.Root.Children(func() {
-				ui.Icon(c, icon).FontSize(16).TextColor(col).Shrink(0)
-				ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(3).Children(func() {
-					ui.Text(c, t.Title).FontSize(13).FontWeight(600).Wrap()
-					if t.Description != "" {
-						ui.Text(c, t.Description).FontSize(12).TextColor(p.TextMuted).Wrap()
-					}
-				})
-				if t.Action != "" {
-					act := toast.ActionButton().Height(26).Padding(0, 10).Radius(6).Background(p.Surface3).AlignItems(ui.Center).Shrink(0)
-					pressable(act).Children(func() { ui.Text(c, t.Action).FontSize(12).FontWeight(600) })
-				}
-				cl := toast.CloseButton().Size(22, 22).Radius(6).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Label(locales.CommonClose())
-				if cl.Hovered() {
-					cl.Background(p.SurfaceHover)
-				}
-				cl.Transition(hoverFade)
-				hot := cl.Hovered()
-				cl.Children(func() { m.icon(c, icX, 13, p.TextMuted, hot) })
+		})
+		if t.Action != "" {
+			act := t.ActionButton().Style(
+				style.Height(26), style.Padding(0, 10), style.Radius(6),
+				style.Background(m.cSurface3), style.Align(style.Center), style.NoShrink(true),
+			)
+			pressable(act).Children(func() {
+				ui.Text(t.Action).Style(style.FontSize(12), style.FontWeight(600))
 			})
 		}
+		cl := t.CloseButton().Style(
+			style.Width(22), style.Height(22), style.Radius(6),
+			style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true),
+			style.Hover(style.Background(style.Palette.SurfaceHover)),
+		).Label(locales.CommonClose())
+		hot := ui.NewSignal(false)
+		cl.OnHover(hot.Set)
+		cl.Style(hoverFade)
+		cl.Children(func() { m.icon(icX, 13, style.Palette.TextMuted, hot) })
 	})
 }
 
-// laidOut reports whether a grid that sizes its cells from its own width
-// had that width in the frame before too: until then its cells jump to
-// their first places rather than gliding there from nowhere.
-func laidOut(grid ui.Element, width float32) bool {
-	had := ui.Local(grid, "laidOut", func() bool { return false })
-	settled := *had
-	*had = width > 0
-	return settled
+func reflowAttr(layout bool, enterScale, exitScale float32, exitDur time.Duration) style.Attr {
+	tr := &ui.Transition{
+		Position:     layout,
+		Size:         layout,
+		Colors:       true,
+		Shadow:       true,
+		Pose:         true,
+		ExitDuration: exitDur,
+		Animation:    ui.Animation{Duration: flipDur, Ease: easeStd},
+	}
+	attrs := []style.Attr{ui.Animate(tr), style.Enter(style.Opacity(0), style.Scale(enterScale))}
+	if exitScale > 0 {
+		attrs = append(attrs, style.Exit(style.Opacity(0), style.Scale(exitScale)))
+	}
+	return style.Of(attrs...)
 }
 
-// The cells of a grid that gains or loses columns glide to their new
-// places, also while the window is resized, which Transition leaves
-// still: each starts where it was drawn, offset from where the layout
-// will put it, and the offset fades out; the grid's height follows.
+func lerp(a, b, k float32) float32 { return a + (b-a)*k }
 
 const flipDur = 320 * time.Millisecond
 
-// flipGridState is a grid's columns and height as last laid out, and its
-// height gliding.
-type flipGridState struct {
-	cols  int
-	laid  bool    // it had its width in the frame before
-	w     float32 // its width in the frame before
-	gridH float32 // the grid's own height in the frame before
-	fromH float32
-	start time.Time
+type gridFlipCell struct {
+	box        ui.Element
+	offX, offY *ui.Animated
+	lastH      float32
 }
 
-// flipCellState is a cell's offset gliding out.
-type flipCellState struct {
-	fromX, fromY float32
-	start        time.Time
-	offX, offY   float32
+type gridFlipTarget[K comparable] struct {
+	key  K
+	x, y float32
 }
 
-// flipGrid lays n cells out in the columns colsFor gives its width, gap
-// apart, each built into its box by cell and known by id. motion, if set,
-// is the cells' Transition between column changes, as they are sorted,
-// added or removed.
-func (m *mainUI) flipGrid(c *ui.Context, key any, gap float32, colsFor func(width float32) int, motion *ui.ElementTransition, n int, id func(i int) any, cell func(i int, box ui.Element)) {
-	// The box holding the grid has its width and place, and its height but
-	// while that glides.
-	wrap := ui.Column(c.Key(key))
-	wb := wrap.LayoutBounds()
-	cols := max(1, colsFor(wb.W))
-	gs := ui.Local(wrap, "flip", func() flipGridState { return flipGridState{cols: cols} })
-	now := c.Now()
-	prev := gs.laid
-	// Not as the grid first gets its width, which only places its cells.
-	changed := gs.cols != cols && prev && wb.W > 0 && !c.Preferences().ReduceMotion
-	// Only the cells of a grid that changed width move by hand: Transition
-	// leaves those still, but glides the cells of any other change (cells
-	// of another kind, the columns set) from where the new layout really
-	// puts them, which this frame cannot tell: their heights may change too.
-	resized := changed && wb.W != gs.w
-	gs.laid, gs.cols, gs.w = wb.W > 0, cols, wb.W
-	settled := prev && !resized
-	if changed {
-		gs.fromH, gs.start = wb.H, now
+type gridSpanCell[K comparable] struct {
+	key  K
+	span int
+}
+
+// gridFlip glides cells of a responsive grid across column-count and order
+// changes, including during live window resizes where built-in Transition
+// suppresses Position/Size animations.
+type gridFlip[K comparable] struct {
+	c     *ui.Context
+	wrap  ui.Element
+	grid  ui.Element
+	gap   float32
+	wrapH *ui.Animated
+	cells map[K]*gridFlipCell
+}
+
+func newGridFlip[K comparable](wrap, grid ui.Element, gap float32) *gridFlip[K] {
+	g := &gridFlip[K]{
+		c:     ui.Current(),
+		wrap:  wrap,
+		grid:  grid,
+		gap:   gap,
+		wrapH: ui.NewAnimated(0, ui.Animation{Duration: flipDur, Ease: easeStd}),
+		cells: map[K]*gridFlipCell{},
 	}
-	if e := float32(now.Sub(gs.start)) / float32(flipDur); !gs.start.IsZero() && e < 1 {
-		wrap.Height(gs.fromH + (gs.gridH-gs.fromH)*easeStd(e))
-		c.AnimationFrame()
-	}
-	cellW := (wb.W - float32(cols-1)*gap) / float32(cols)
-	var rowTop, rowH float32
-	wrap.Children(func() {
-		grid := ui.Grid(c.Key("grid")).Gap(gap).Columns(cols).Shrink(0)
-		gs.gridH = grid.LayoutBounds().H
-		grid.Children(func() {
-			for i := range n {
-				box := ui.Column(c.Key(id(i)))
-				cs := ui.Local(box, "flip", func() flipCellState { return flipCellState{} })
-				lb := box.LayoutBounds()
-				if i%cols == 0 && i > 0 {
-					rowTop += rowH + gap
-					rowH = 0
-				}
-				if resized && lb.W > 0 {
-					// From where it shows to where it goes.
-					nx, ny := float32(i%cols)*(cellW+gap), rowTop
-					cs.fromX = lb.X - wb.X + cs.offX - nx
-					cs.fromY = lb.Y - wb.Y + cs.offY - ny
-					cs.start = now
-				}
-				rowH = max(rowH, lb.H)
-				cs.offX, cs.offY = 0, 0
-				if e := float32(now.Sub(cs.start)) / float32(flipDur); !cs.start.IsZero() && e < 1 {
-					k := 1 - easeStd(e)
-					cs.offX, cs.offY = cs.fromX*k, cs.fromY*k
-					box.Translate(cs.offX, cs.offY).ZIndex(1)
-					c.AnimationFrame()
-				} else if motion != nil && settled {
-					box.Transition(*motion)
-				}
-				cell(i, box)
-			}
-		})
+	wrap.Style(style.Height(func() style.Length {
+		if g.wrapH.Settled() {
+			return style.Auto
+		}
+		return style.Px(g.wrapH.Get())
+	}))
+	gridSize := grid.Size()
+	ui.Watch(func() float32 { return gridSize.Get().Height }, func(h, _ float32) {
+		if !g.wrapH.Settled() && h > 0 {
+			g.wrapH.Set(h)
+		}
+	})
+	return g
+}
+
+func (g *gridFlip[K]) attach(key K, box ui.Element) {
+	anim := ui.Animation{Duration: flipDur, Ease: easeStd}
+	offX := ui.NewAnimated(0, anim)
+	offY := ui.NewAnimated(0, anim)
+	box.Style(ui.LivePose(ui.AnimatedPose{X: offX, Y: offY}))
+	fc := &gridFlipCell{box: box, offX: offX, offY: offY}
+	g.cells[key] = fc
+	ui.OnCleanup(func() {
+		if g.cells[key] == fc {
+			delete(g.cells, key)
+		}
 	})
 }
 
-// glideState follows an element known by id across frames, and parents:
-// where the layout put it, and its offset gliding out.
-type glideState struct {
-	frame        uint64
-	last         ui.Rect // its box as last laid out, in window DIPs
-	fromX, fromY float32
-	start        time.Time
-	offX, offY   float32
-}
-
-// glide moves e, known by id, from where it showed to where the layout
-// now puts it, when changed: to want, its box relative to origin as the
-// caller expects the layout to place it this frame (the layout itself
-// says only in the next). Use it for layouts that rearrange as the window
-// resizes, which Transition leaves still.
-func (m *mainUI) glide(c *ui.Context, id string, e ui.Element, origin ui.Point, want ui.Rect, changed bool) {
-	if m.glides == nil {
-		m.glides = map[string]*glideState{}
-	}
-	st := m.glides[id]
-	if st == nil {
-		st = &glideState{}
-		m.glides[id] = st
-	}
-	if lb := e.LayoutBounds(); lb.W > 0 {
-		st.last = lb
-	}
-	now := c.Now()
-	if changed && st.last.W > 0 && st.frame+1 >= m.frame && !c.Preferences().ReduceMotion {
-		st.fromX = st.last.X + st.offX - (origin.X + want.X)
-		st.fromY = st.last.Y + st.offY - (origin.Y + want.Y)
-		st.start = now
-	}
-	st.frame = m.frame
-	st.offX, st.offY = 0, 0
-	if t := float32(now.Sub(st.start)) / float32(flipDur); !st.start.IsZero() && t < 1 {
-		k := 1 - easeStd(t)
-		st.offX, st.offY = st.fromX*k, st.fromY*k
-		e.Translate(st.offX, st.offY).ZIndex(1)
-		c.AnimationFrame()
-	}
-}
-
-// heightGlide glides e's height from what it was to what its content
-// makes it, when changed, as the content rearranges.
-type heightGlide struct {
-	fromH, toH float32
-	start      time.Time
-}
-
-func (m *mainUI) glideHeight(c *ui.Context, e ui.Element, changed bool, natural float32) {
-	st := ui.Local(e, "hglide", func() heightGlide { return heightGlide{} })
-	now := c.Now()
-	if changed && !c.Preferences().ReduceMotion {
-		if h := e.LayoutBounds().H; h > 0 {
-			st.fromH, st.start = h, now
+func (g *gridFlip[K]) cellHeight(key K, fallback float32) float32 {
+	if fc := g.cells[key]; fc != nil {
+		if h := fc.box.LayoutBounds().H; h > 0 {
+			fc.lastH = h
+			return h
+		}
+		if fc.lastH > 0 {
+			return fc.lastH
 		}
 	}
-	if natural > 0 {
-		st.toH = natural
+	return fallback
+}
+
+func (g *gridFlip[K]) avgHeight(keys []K) float32 {
+	var sum float32
+	var cnt int
+	for _, k := range keys {
+		if h := g.cellHeight(k, 0); h > 0 {
+			sum += h
+			cnt++
+		}
 	}
-	if t := float32(now.Sub(st.start)) / float32(flipDur); !st.start.IsZero() && t < 1 && st.toH > 0 {
-		e.Height(st.fromH + (st.toH-st.fromH)*easeStd(t))
-		c.AnimationFrame()
+	if cnt == 0 {
+		return 0
 	}
+	return sum / float32(cnt)
+}
+
+func (g *gridFlip[K]) glideUniform(keys []K, cols int) {
+	wb := g.wrap.LayoutBounds()
+	if wb.W <= 0 || cols <= 0 || len(keys) == 0 {
+		return
+	}
+	cellW := (wb.W - float32(cols-1)*g.gap) / float32(cols)
+	avgH := g.avgHeight(keys)
+	targets := make([]gridFlipTarget[K], 0, len(keys))
+	var rowTop float32
+	for rowStart := 0; rowStart < len(keys); rowStart += cols {
+		rowEnd := min(len(keys), rowStart+cols)
+		var rowH float32
+		for col, idx := 0, rowStart; idx < rowEnd; col, idx = col+1, idx+1 {
+			k := keys[idx]
+			rowH = max(rowH, g.cellHeight(k, avgH))
+			targets = append(targets, gridFlipTarget[K]{
+				key: k,
+				x:   float32(col) * (cellW + g.gap),
+				y:   rowTop,
+			})
+		}
+		rowTop += rowH + g.gap
+	}
+	g.apply(targets, max(0, rowTop-g.gap))
+}
+
+func (g *gridFlip[K]) glideSpans(rows [][]gridSpanCell[K], totalCols int) {
+	wb := g.wrap.LayoutBounds()
+	if wb.W <= 0 || totalCols <= 0 || len(rows) == 0 {
+		return
+	}
+	var allKeys []K
+	for _, r := range rows {
+		for _, cell := range r {
+			allKeys = append(allKeys, cell.key)
+		}
+	}
+	avgH := g.avgHeight(allKeys)
+	colW := (wb.W - float32(totalCols-1)*g.gap) / float32(totalCols)
+	targets := make([]gridFlipTarget[K], 0, len(allKeys))
+	var rowTop float32
+	for _, r := range rows {
+		var rowH float32
+		col := 0
+		for _, cell := range r {
+			rowH = max(rowH, g.cellHeight(cell.key, avgH))
+			targets = append(targets, gridFlipTarget[K]{
+				key: cell.key,
+				x:   float32(col) * (colW + g.gap),
+				y:   rowTop,
+			})
+			col += cell.span
+		}
+		rowTop += rowH + g.gap
+	}
+	g.apply(targets, max(0, rowTop-g.gap))
+}
+
+func (g *gridFlip[K]) apply(targets []gridFlipTarget[K], newH float32) {
+	wb := g.wrap.LayoutBounds()
+	if wb.W <= 0 || g.c.Preferences().ReduceMotion {
+		return
+	}
+	for _, t := range targets {
+		fc := g.cells[t.key]
+		if fc == nil {
+			continue
+		}
+		lb := fc.box.LayoutBounds()
+		if lb.W <= 0 {
+			continue
+		}
+		fc.lastH = lb.H
+		dx := (lb.X - wb.X) + fc.offX.Peek() - t.x
+		dy := (lb.Y - wb.Y) + fc.offY.Peek() - t.y
+		if abs32(dx) > 0.5 || abs32(dy) > 0.5 {
+			fc.offX.Jump(dx)
+			fc.offY.Jump(dy)
+			fc.offX.Set(0)
+			fc.offY.Set(0)
+		}
+	}
+	oldH := g.grid.LayoutBounds().H
+	if oldH > 0 && newH > 0 && abs32(oldH-newH) > 0.5 {
+		g.wrapH.Jump(oldH)
+		g.wrapH.Set(newH)
+	}
+}
+
+// readListGet reads a ui.ListValue[T] reactively, subscribing the caller.
+func readListGet[T any](v any) []T {
+	switch x := v.(type) {
+	case []T:
+		return x
+	case func() []T:
+		return x()
+	case *ui.Signal[[]T]:
+		return x.Get()
+	case *ui.Memo[[]T]:
+		return x.Get()
+	case *ui.Async[[]T]:
+		return x.Get()
+	}
+	return nil
+}
+
+// flipGrid lays items out in responsive columns colsFor gives its width,
+// gap apart, each built into its box by cell and keyed by id.
+func flipGrid[T any, K comparable, V ui.ListValue[T]](m *mainUI, key any, gap float32, colsFor func(width float32) int, motion style.Attr, items V, id func(T) K, cell func(it T, box ui.Element)) {
+	wrap := ui.Column().Key(key)
+	wrapSize := wrap.Size()
+	colsFn := func() int { return max(1, colsFor(wrapSize.Get().Width)) }
+	type flipSnap struct {
+		ready bool
+		cols  int
+		keys  []K
+	}
+	var flip *gridFlip[K]
+	wrap.Children(func() {
+		grid := ui.Box().Key("grid").Style(
+			style.Gap(gap),
+			style.NoShrink(true),
+			style.Columns(func() style.TrackList {
+				return style.Repeat(colsFn(), style.Fr(1))
+			}),
+		)
+		flip = newGridFlip[K](wrap, grid, gap)
+		grid.Children(func() {
+			ui.For(items, id, func(it T) {
+				box := ui.Column().Style(motion)
+				flip.attach(id(it), box)
+				cell(it, box)
+			})
+		})
+	})
+	ui.WatchFunc(func() flipSnap {
+		w := wrapSize.Get().Width
+		list := readListGet[T](items)
+		keys := make([]K, len(list))
+		for i, it := range list {
+			keys[i] = id(it)
+		}
+		return flipSnap{ready: w > 0, cols: max(1, colsFor(w)), keys: keys}
+	}, func(cur, prev flipSnap) {
+		if !prev.ready || !cur.ready {
+			return
+		}
+		flip.glideUniform(cur.keys, cur.cols)
+	}, func(a, b flipSnap) bool {
+		return a.ready == b.ready && a.cols == b.cols && slices.Equal(a.keys, b.keys)
+	})
 }
 
 // skeleton holds the place of what is loading, breathing.
-func (m *mainUI) skeleton(c *ui.Context, h float32) ui.Element {
-	box := ui.Box(c).Height(h).Radius(6).Background(m.pal.Surface2)
-	return box.Opacity(0.45 + 0.55*box.Loop("breathe", 1600*time.Millisecond, ui.Bounce(ui.EaseInOut)))
+func (m *mainUI) skeleton(h float32) ui.Element {
+	loop := ui.Loop(1600*time.Millisecond, ui.Bounce(ui.EaseInOut))
+	return ui.Box().Style(
+		style.Height(h), style.Radius(6),
+		style.Background(m.cSurface2),
+		ui.LiveOpacity(func() float32 { return 0.45 + 0.55*loop.Get() }),
+	)
 }
-
-// revealIn brings content in as it arrives in place of its skeleton: it
-// rises a little and fades in, the skeleton fading out.
-var revealIn = ui.ElementTransition{Enter: &ui.Motion{Y: 3}, Exit: &ui.Motion{}, Colors: true, Duration: 300 * time.Millisecond, ExitDuration: 150 * time.Millisecond}
 
 // maskRoll is how a value hidden for privacy turns into itself and back:
 // its characters roll, up as it shows and down as it hides.
-func maskRoll(shown bool) ui.ContentTransition {
-	return ui.ContentTransition{Numeric: true, Down: !shown}
+func maskRoll(_ bool) ui.ContentTransition {
+	return ui.ContentTransition{Numeric: true}
 }
-
-// unveil brings a flag in and out as the values beside it show and hide:
-// it fades and grows, taking its room in its row as it comes.
-var unveil = ui.ElementTransition{Enter: &ui.Motion{Scale: 0.6, Collapse: true}, Exit: &ui.Motion{Scale: 0.6, Collapse: true}, Duration: 240 * time.Millisecond, Ease: easeOut}
-
-// flagFade fades a masked flag's picture in and out over its block.
-var flagFade = ui.ElementTransition{Enter: &ui.Motion{Scale: 0.8}, Exit: &ui.Motion{Scale: 0.8}, Duration: 220 * time.Millisecond, Ease: easeOut}

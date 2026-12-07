@@ -4,6 +4,7 @@ import (
 	"math"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/mygo-clash/mygo-clash/internal/app/locales"
@@ -19,25 +20,81 @@ import (
 // counting the launch does not end the invitation under the user's eyes.
 type tourInvite struct {
 	decided, on bool
+	onSig       *ui.Signal[bool]
+	nudgeSig    *ui.Signal[float32]
 	since       time.Time // when the invitation first showed
 }
 
-// tourInviting reports whether the mark invites to the guide, and counts
-// the launch the first time it does.
-func (m *mainUI) tourInviting(c *ui.Context) bool {
+func (t *tourInvite) ensure() {
+	if t.onSig == nil {
+		t.onSig = ui.NewSignal(t.on)
+	}
+	if t.nudgeSig == nil {
+		t.nudgeSig = ui.NewSignal[float32](0)
+	}
+}
+
+// watchTourInvite evaluates whether the launch invites once settings arrive,
+// and keeps the invitation signal and needle nudge loop up to date.
+func (m *mainUI) watchTourInvite(c *ui.Context) {
+	m.ensure()
 	t := &m.tour
-	if !t.decided {
-		if m.st.Theme == "" { // the settings are not in yet
-			return false
+	t.ensure()
+	ui.Watch(func() string { return m.stSig.Get().Theme }, func(th, _ string) {
+		if t.decided || th == "" {
+			return
 		}
+		st := m.stSig.Peek()
 		t.decided = true
-		t.on = m.st.UI.InvitesToTour()
+		t.on = st.UI.InvitesToTour()
+		t.onSig.Set(t.on)
 		if t.on {
 			t.since = c.Now()
-			m.patch(map[string]any{"ui": map[string]any{"tourInvites": m.st.UI.TourInvites + 1}})
+			m.patch(map[string]any{"ui": map[string]any{"tourInvites": st.UI.TourInvites + 1}})
 		}
+	})
+	var loop *ui.FrameLoop
+	startNudge := func() {
+		if t.since.IsZero() {
+			t.nudgeSig.Set(0)
+			return
+		}
+		if loop != nil {
+			loop.Start()
+			return
+		}
+		loop = ui.OnFrame(func(f ui.Frame) bool {
+			if !t.onSig.Peek() || ui.Untrack(func() bool { return c.Preferences().ReduceMotion }) {
+				t.nudgeSig.Set(0)
+				return false
+			}
+			dt := secsOf(f.Now.Sub(t.since)) - tourNudgeAt
+			if dt > tourNudgeFor {
+				t.nudgeSig.Set(0)
+				return false
+			}
+			if dt <= 0 {
+				t.nudgeSig.Set(0)
+				return true
+			}
+			t.nudgeSig.Set(tourNudgeDeg * float32(math.Exp(float64(-dt/0.7))*math.Sin(2*math.Pi*0.9*float64(dt))))
+			return true
+		})
 	}
-	return t.on && !m.onb.shown
+	ui.Watch(func() bool { return m.tourInviting() }, func(on, _ bool) {
+		if on {
+			startNudge()
+		} else {
+			t.nudgeSig.Set(0)
+		}
+	})
+}
+
+// tourInviting reports whether the mark invites to the guide.
+func (m *mainUI) tourInviting() bool {
+	t := &m.tour
+	t.ensure()
+	return t.onSig.Get() && !m.onb.openRead()
 }
 
 // playTour plays the guide from the mark, which ends the invitation.
@@ -50,8 +107,15 @@ func (m *mainUI) playTour() {
 // Only once the sidebar has weighed the invitation: before, nothing has
 // counted the launches.
 func (m *mainUI) endTourInvites() {
-	m.tour.on = false
-	if m.tour.decided && m.st.UI.TourInvites < config.TourInviteLaunches {
+	t := &m.tour
+	t.on = false
+	if t.onSig != nil {
+		t.onSig.Set(false)
+	}
+	if t.nudgeSig != nil {
+		t.nudgeSig.Set(0)
+	}
+	if t.decided && m.st.UI.TourInvites < config.TourInviteLaunches {
 		m.patch(map[string]any{"ui": map[string]any{"tourInvites": config.TourInviteLaunches}})
 	}
 }
@@ -64,38 +128,32 @@ const (
 	tourNudgeFor = 3.2
 )
 
-// tourNudge is the needle's turn, in degrees, of the invitation's swing.
-func (m *mainUI) tourNudge(c *ui.Context) float32 {
-	if c.Preferences().ReduceMotion {
-		return 0
+// tourTip is the mark's tip.
+func (m *mainUI) tourTip(mark ui.Element, inviting func() bool) {
+	tipText := func() string {
+		if inviting() {
+			return locales.NavTourInvite()
+		}
+		return ""
 	}
-	t := secsOf(c.Now().Sub(m.tour.since)) - tourNudgeAt
-	if t > tourNudgeFor {
-		return 0
-	}
-	c.Invalidate()
-	if t <= 0 {
-		return 0
-	}
-	return tourNudgeDeg * float32(math.Exp(float64(-t/0.7))*math.Sin(2*math.Pi*0.9*float64(t)))
-}
-
-// tourTip is the mark's tip. The mark sits under the window's title bar,
-// where on macOS the traffic lights are, so the tip opens below it, from
-// its left edge, instead of above it as a tip does by default.
-func (m *mainUI) tourTip(c *ui.Context, mark ui.Element) {
-	mark.Description(locales.NavTourInvite())
-	th := m.pal.Theme
-	fill, ink := th.Inverse, th.InverseText
-	if fill == ui.Transparent {
-		fill = th.Text
-	}
-	if ink == ui.Transparent {
-		ink = th.Background
-	}
-	ui.TooltipBase(c, mark, func(tip ui.Element) {
-		tip.AttachTo(mark, ui.AnchorBottomLeft, ui.AnchorTopLeft).Margin(6, 0, 0, 0)
-		tip.Padding(5, 10).Radius(6).Background(fill).TextColor(ink).FontSize(12.5).Shadow(0, 2, 8, 0, ui.RGBA(0, 0, 0, 0.2))
-		tip.Children(func() { ui.Text(c, locales.NavTourInvite()).SingleLine() })
+	ui.TooltipBase(mark, tipText, func(tip ui.Element) {
+		fillFn := func() s.Color {
+			if p := m.palette(); p.Inverse != s.Transparent {
+				return p.Inverse
+			}
+			return s.Palette.Text
+		}
+		inkFn := func() s.Color {
+			if p := m.palette(); p.InverseText != s.Transparent {
+				return p.InverseText
+			}
+			return s.Palette.Background
+		}
+		tip.Style(
+			s.Margin(6, 0, 0, 0), s.Padding(5, 10), s.Radius(6),
+			s.Background(fillFn), s.TextColor(inkFn), s.FontSize(12.5),
+			s.Shadow(s.BoxShadow{Y: 2, Blur: 8, Color: s.RGBA(0, 0, 0, 0.2)}),
+		)
+		ui.Text(locales.NavTourInvite).Style(s.SingleLine(true))
 	})
 }

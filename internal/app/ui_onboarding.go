@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/mygo-clash/mygo-clash/internal/app/locales"
@@ -41,7 +42,7 @@ type onboarding struct {
 	closing    time.Time
 	brand      onbPose // the sidebar's mark
 
-	// What input asked for, done in the next frame, which has its clock.
+	// What input asked for, handled on the frame loop.
 	pending int    // steps to go
 	jump    int    // a step to go to, -1 for none
 	finish  string // "done", "skip" or "profiles"
@@ -51,6 +52,70 @@ type onboarding struct {
 	mode             int // the traffic scene's mode picked, -1 while it shows both in turn
 	modeAt           time.Time
 	modeFrom, modeTo float32
+
+	openSig      *ui.Signal[bool]
+	shownSig     *ui.Signal[bool]
+	stepSig      *ui.Signal[int]
+	closingSig   *ui.Signal[bool]
+	wordsSig     *ui.Signal[bool]
+	modeSig      *ui.Signal[int]
+	mutedSig     *ui.Signal[bool]
+	chromeSig    *ui.Signal[float32]
+	pullSig      *ui.Signal[float32]
+	swipeStop    func()
+	wake         func()
+}
+
+func (o *onboarding) ensure() *onboarding {
+	if o.openSig == nil {
+		o.openSig = ui.NewSignal(o.open)
+		o.shownSig = ui.NewSignal(o.shown)
+		o.stepSig = ui.NewSignal(o.step)
+		o.closingSig = ui.NewSignal(!o.closing.IsZero())
+		o.wordsSig = ui.NewSignal(false)
+		o.modeSig = ui.NewSignal(0)
+		o.mutedSig = ui.NewSignal(onbMuted())
+		o.chromeSig = ui.NewSignal[float32](1)
+		o.pullSig = ui.NewSignal[float32](0)
+	}
+	return o
+}
+
+func (o *onboarding) openRead() bool {
+	if o.openSig != nil {
+		return o.openSig.Get()
+	}
+	return o.open
+}
+
+func (o *onboarding) syncSigs() {
+	o.ensure()
+	o.openSig.Set(o.open)
+	o.shownSig.Set(o.shown)
+	o.stepSig.Set(o.step)
+	o.closingSig.Set(!o.closing.IsZero())
+}
+
+func (o *onboarding) reset() {
+	openSig, shownSig, stepSig, closingSig := o.openSig, o.shownSig, o.stepSig, o.closingSig
+	wordsSig, modeSig, mutedSig, chromeSig, pullSig := o.wordsSig, o.modeSig, o.mutedSig, o.chromeSig, o.pullSig
+	if o.swipeStop != nil {
+		o.swipeStop()
+	}
+	*o = onboarding{
+		openSig: openSig, shownSig: shownSig, stepSig: stepSig, closingSig: closingSig,
+		wordsSig: wordsSig, modeSig: modeSig, mutedSig: mutedSig, chromeSig: chromeSig, pullSig: pullSig,
+	}
+	if o.openSig != nil {
+		o.openSig.Set(false)
+		o.shownSig.Set(false)
+		o.stepSig.Set(0)
+		o.closingSig.Set(false)
+		o.wordsSig.Set(false)
+		o.modeSig.Set(0)
+		o.chromeSig.Set(1)
+		o.pullSig.Set(0)
+	}
 }
 
 // onbPose is the compass: its hub in window DIPs, its size, and its
@@ -59,7 +124,9 @@ type onbPose struct{ X, Y, Size, Turn float32 }
 
 // replayOnboarding plays the guide again, from the settings.
 func (m *mainUI) replayOnboarding() {
-	m.onb.open = true
+	o := m.onb.ensure()
+	o.open = true
+	o.openSig.Set(true)
 }
 
 // onbLayout is where the guide's parts go in a window of w×h: the stage
@@ -79,10 +146,11 @@ func onbLayout(w, h float32) (stage ui.Rect, copyY float32) {
 }
 
 // onbBrand is the sidebar's mark, where the compass comes from and goes.
-func (m *mainUI) onbBrand(c *ui.Context, w float32) onbPose {
-	bar := c.TitleBar()
+func (m *mainUI) onbBrand(w float32) onbPose {
+	c := ui.Current()
+	bar := c.TitleBar().Get()
 	x := float32(33)
-	if m.st.UI.CollapseNav {
+	if m.settingsRead().UI.CollapseNav {
 		x = max(68, bar.Left+9) / 2
 	}
 	if c.Direction() == ui.RightToLeft {
@@ -123,253 +191,439 @@ var glideEase = ui.CubicBezier(0.22, 1, 0.36, 1)
 
 // onboardingView shows the guide over the window on the first run, and
 // when the settings play it again.
-func (m *mainUI) onboardingView(c *ui.Context) {
-	o := &m.onb
-	first := m.st.Theme != "" && !m.st.UI.OnboardingSeen // the settings loaded, and the guide not seen
-	want := first || o.open
-	w, h := c.Size()
-	now := c.Now()
-	rm := c.Preferences().ReduceMotion
-	stage, copyY := onbLayout(w, h)
-	if !o.shown {
-		if !want || w <= 0 {
-			return
-		}
-		*o = onboarding{open: o.open, shown: true, replay: !first, step: 0, prev: -1, jump: -1, mode: -1, dir: 1, at: now, openAt: now}
-		o.from = m.onbScenePose(0, 0, stage, c.Direction() == ui.RightToLeft)
-		if o.replay {
-			o.from = m.onbBrand(c, w)
-		}
-		m.onbPrepare(rm)
-		if o.replay {
-			m.onbScore("fly", rm)
-		} else {
-			m.onbScore("build", rm)
-		}
+func (m *mainUI) onboardingView() {
+	c := ui.Current()
+	o := m.onb.ensure()
+	firstFn := func() bool {
+		st := m.settingsRead()
+		return st.Theme != "" && !st.UI.OnboardingSeen
 	}
-	o.brand = m.onbBrand(c, w)
-	closing := !o.closing.IsZero()
-	if closing && secsOf(now.Sub(o.closing)) >= onbClosing {
-		*o = onboarding{}
-		return
-	}
-	// Input from the last frame.
-	if !closing {
-		switch {
-		case o.finish != "":
-			m.onbFinish(c, o.finish, stage)
-		case !want:
-			m.onbFinish(c, "skip", stage) // seen elsewhere meanwhile
-		case o.jump >= 0:
-			m.onbGo(c, o.jump, stage)
-		case o.pending != 0:
-			m.onbGo(c, o.step+o.pending, stage)
-		}
-		o.pending, o.jump, o.finish = 0, -1, ""
-		closing = !o.closing.IsZero()
+	wantFn := func() bool { return firstFn() || o.openRead() }
+	sizeFn := c.Size()
+	activeFn := func() bool {
+		sz := sizeFn.Get()
+		return (wantFn() && sz.Width > 0) || o.shownSig.Get() || o.closingSig.Get()
 	}
 
-	p := m.pal
-	rtl := c.Direction() == ui.RightToLeft
-	sd := o.dir // the side the next step comes from
-	if rtl {
-		sd = -sd
-	}
-	since := secsOf(now.Sub(o.openAt))
-	out := float32(0) // how far the guide is gone
-	if closing {
-		out = oClamp(secsOf(now.Sub(o.closing)) / onbFly)
-	}
-	// The window behind: hidden from the first frame on the first run;
-	// dimmed in as the settings play it again; uncovered as it ends.
-	cover := float32(1)
-	if o.replay {
-		cover = oClamp(since / 0.35)
-	}
-	if closing {
-		cover = min(cover, 1-oClamp((out-0.12)/0.62))
-	}
-	chrome := 1 - oClamp(out/0.25) // the words and the buttons
-
-	ui.Overlay(c, func() {
-		root := ui.Box(c.Key("onboarding")).Absolute().Left(0).Top(0).Width(w).Height(h)
-		if closing {
-			root.IgnoreInput(true)
-		} else {
-			// The guide itself holds the keyboard, so that the arrows and
-			// Enter turn its pages rather than press a button of it; Tab
-			// still reaches them.
-			root.Modal().Label(locales.SettingsOnboarding()).Focusable().FocusRing(false).AutoFocus()
-		}
-		// The pointer leans the stage a little, as if it had depth.
-		px, py, over := root.PointerPosition()
-		var nx, ny float32
-		if over && !rm && w > 0 && h > 0 {
-			nx, ny = oClamp(px/w)*2-1, oClamp(py/h)*2-1
-		}
-		lean := ui.Animation{Duration: 900 * time.Millisecond, Ease: easeOut}
-		nx, ny = root.AnimateTo("nx", nx, lean), root.AnimateTo("ny", ny, lean)
-		// A trackpad's swipe pulls the stage before it turns the page.
-		pull := float32(0)
-		if now.Sub(o.swipeAt) < 180*time.Millisecond && !rm {
-			pull = -max(-24, min(24, o.swipe*0.3))
-		}
-		pull = root.AnimateTo("pull", pull, ui.Animation{Spring: ui.SpringOptions{Duration: 380 * time.Millisecond, Bounce: 0.2}})
-		if !rm && (since < 3 || closing) {
-			c.AnimationFrame()
-		}
-		root.HandleInput(func(ev ui.InputEvent) bool { return m.onbScroll(ev, rtl) })
-
-		root.Draw(func(pt *ui.Painter, r ui.Rect) {
-			pt.Fill(r, p.Theme.Background.Alpha(cover), 0)
-		})
-		root.Children(func() {
-			// Keys: the arrows, Enter, Escape; a swipe's back and forward.
-			fwd, back := ui.KeyRight, ui.KeyLeft
-			if rtl {
-				fwd, back = back, fwd
+	ui.Show(activeFn, func() {
+		ui.Overlay(func() {
+			rtlFn := func() bool { return c.Direction() == ui.RightToLeft }
+			layoutFn := func() (ui.Rect, float32, float32, float32) {
+				sz := sizeFn.Get()
+				stage, copyY := onbLayout(sz.Width, sz.Height)
+				return stage, copyY, sz.Width, sz.Height
 			}
-			next := func() {
-				if o.step == onbSteps-1 {
-					o.finish = "done"
-				} else {
-					o.pending = 1
+			rm := ui.Untrack(func() bool { return c.Preferences().ReduceMotion })
+
+			var rootEl, stageEl ui.Element
+			stepAt := func(now time.Time) bool {
+				sz := ui.Untrack(sizeFn.Get)
+				w, _ := sz.Width, sz.Height
+				rtl := ui.Untrack(rtlFn)
+				rmNow := ui.Untrack(func() bool { return c.Preferences().ReduceMotion })
+				stage, _ := onbLayout(sz.Width, sz.Height)
+				first := ui.Untrack(firstFn)
+				want := first || o.open
+				if !o.shown {
+					if !want || w <= 0 {
+						return false
+					}
+					o.shown, o.replay, o.step, o.prev, o.jump, o.mode, o.dir = true, !first, 0, -1, -1, -1, 1
+					o.at, o.openAt = now, now
+					o.from = m.onbScenePose(0, 0, stage, rtl)
+					if o.replay {
+						o.from = ui.Untrack(func() onbPose { return m.onbBrand(w) })
+					}
+					m.onbPrepare(rmNow)
+					if o.replay {
+						m.onbScore("fly", rmNow)
+					} else {
+						m.onbScore("build", rmNow)
+					}
+					o.shownSig.Set(true)
+					o.stepSig.Set(0)
+					o.closingSig.Set(false)
+					o.wordsSig.Set(false)
+					o.chromeSig.Set(1)
+					o.pullSig.Set(0)
 				}
+				o.brand = ui.Untrack(func() onbPose { return m.onbBrand(w) })
+				closing := !o.closing.IsZero()
+				if closing && secsOf(now.Sub(o.closing)) >= onbClosing {
+					o.reset()
+					return false
+				}
+				if !closing {
+					switch {
+					case o.finish != "":
+						m.onbFinish(o.finish, stage)
+					case !want:
+						m.onbFinish("skip", stage) // seen elsewhere meanwhile
+					case o.jump >= 0:
+						m.onbGo(o.jump, stage)
+					case o.pending != 0:
+						m.onbGo(o.step+o.pending, stage)
+					}
+					o.pending, o.jump, o.finish = 0, -1, ""
+					closing = !o.closing.IsZero()
+				}
+				since := secsOf(now.Sub(o.openAt))
+				if since >= 0.05 && !o.wordsSig.Peek() {
+					o.wordsSig.Set(true)
+				}
+				out := float32(0)
+				if closing {
+					out = oClamp(secsOf(now.Sub(o.closing)) / onbFly)
+				}
+				o.chromeSig.Set(1 - oClamp(out/0.25))
+				if o.step == 1 && o.mode < 0 {
+					t := secsOf(now.Sub(o.at))
+					mode := 0
+					if m.onbMode(t, now) >= 0.5 {
+						mode = 1
+					}
+					if o.modeSig.Peek() != mode {
+						o.modeSig.Set(mode)
+					}
+				}
+				if !o.swipeAt.IsZero() && now.Sub(o.swipeAt) >= 180*time.Millisecond && o.pullSig.Peek() != 0 {
+					o.pullSig.Set(0)
+				}
+				return closing || (!rmNow && since < 3) || (o.step == 1 && o.mode < 0) || !o.wordsSig.Peek() || (!o.swipeAt.IsZero() && now.Sub(o.swipeAt) < 200*time.Millisecond)
 			}
-			prev := func() { o.pending = -1 }
-			c.OnWindowShortcut(0, fwd, func() { o.pending = 1 })
-			c.OnWindowShortcut(0, back, prev)
-			c.OnWindowShortcut(0, ui.KeyForward, func() { o.pending = 1 })
-			c.OnWindowShortcut(0, ui.KeyBack, prev)
-			c.OnWindowShortcut(0, ui.KeyEnter, next)
-			c.OnWindowShortcut(0, ui.KeyEscape, func() { o.finish = "skip" })
 
-			// The stage: the dial, the scenes, and the compass.
-			st := ui.Box(c.Key("stage")).Absolute().Left(stage.X).Top(stage.Y).Size(stage.W, stage.H)
-			st.Translate(pull, 0)
-			st.Draw(func(pt *ui.Painter, r ui.Rect) {
-				m.onbDraw(pt, r, onbFrame{now: pt.Now(), rm: rm, rtl: rtl, nx: nx, ny: ny, cover: cover, out: out, since: since})
-				if !rm || pt.Now().Sub(o.at) < time.Second || closing {
-					pt.AnimationFrame()
+			stepLoop := ui.OnFrame(func(f ui.Frame) bool {
+				return stepAt(f.Now)
+			})
+			o.wake = stepLoop.Start
+			c.Post(func() {
+				if stepAt(c.Now()) {
+					stepLoop.Start()
 				}
 			})
 
-			// What a scene has besides its drawing.
-			props := ui.Row(c.Key("props")).Absolute().Left(0).Width(w).Top(stage.Y + stage.H + 18).Height(34).Justify(ui.Center).AlignItems(ui.Center)
-			props.Opacity(chrome).Translate(pull*0.6, 0).ChildExit(ui.Motion{X: -20 * sd})
-			props.Children(func() {
-				if o.step == 1 && since > 0.05 {
-					row := ui.Row(c.Key("modes")).Transition(ui.ElementTransition{Enter: &ui.Motion{Y: 8}, Exit: &ui.Motion{X: -20 * sd}, ExitDuration: 150 * time.Millisecond, ExitDelay: -1,
-						Animation: &ui.Animation{Duration: 420 * time.Millisecond, Delay: 260 * time.Millisecond, Ease: easeOut}})
-					row.Children(func() {
-						t := secsOf(now.Sub(o.at))
-						if o.mode < 0 {
-							// The drawing changes mode in frames that only paint; this
-							// is built again as it does.
-							c.After(onbModeNext(t))
-						}
-						mode := 0
-						if m.onbMode(t, now) >= 0.5 {
-							mode = 1
-						}
-						if i := m.segmented(c, "mode", mode, locales.SettingsSystemProxy(), locales.SettingsTun()); i >= 0 {
-							k := m.onbMode(t, now)
-							o.mode, o.modeAt, o.modeFrom, o.modeTo = i, now, k, float32(i)
+			ptr := ui.NewSignal(ui.Point{})
+			over := ui.NewSignal(false)
+			lean := ui.Animation{Duration: 900 * time.Millisecond, Ease: easeOut}
+			nxAnim := ui.AnimateTo(func() float32 {
+				sz := sizeFn.Get()
+				if !over.Get() || rm || sz.Width <= 0 {
+					return 0
+				}
+				return oClamp(ptr.Get().X/sz.Width)*2 - 1
+			}, lean)
+			nyAnim := ui.AnimateTo(func() float32 {
+				sz := sizeFn.Get()
+				if !over.Get() || rm || sz.Height <= 0 {
+					return 0
+				}
+				return oClamp(ptr.Get().Y/sz.Height)*2 - 1
+			}, lean)
+			pullAnim := ui.AnimateTo(func() float32 {
+				if rm {
+					return 0
+				}
+				return o.pullSig.Get()
+			}, ui.Animation{Spring: ui.SpringOptions{Duration: 380 * time.Millisecond, Bounce: 0.2}})
+
+			root := ui.Box().Key("onboarding").Style(
+				style.Position(style.Absolute), style.Left(0), style.Top(0),
+				style.Width(func() float32 { return sizeFn.Get().Width }),
+				style.Height(func() float32 { return sizeFn.Get().Height }),
+			).IgnoreInput(o.closingSig)
+			rootEl = root
+			ui.Show(func() bool { return !o.closingSig.Get() }, func() {
+				// The guide itself holds the keyboard, so that the arrows and
+				// Enter turn its pages rather than press a button of it; Tab
+				// still reaches them.
+				root.Modal().Label(locales.SettingsOnboarding()).Focusable().FocusRing(false).AutoFocus()
+			})
+			root.OnHover(over.Set)
+			root.OnPointer(func(ev ui.PointerEvent) {
+				ptr.Set(ui.Point{X: ev.X, Y: ev.Y})
+			})
+			root.OnPointerMove(func(x, y float32) {
+				ptr.Set(ui.Point{X: x, Y: y})
+				over.Set(true)
+			})
+			root.OnScroll(func(ev ui.ScrollEvent) bool {
+				return m.onbScroll(ev, ui.Untrack(rtlFn), c.Now())
+			})
+			ui.Effect(func() {
+				_ = nxAnim.Get()
+				_ = nyAnim.Get()
+				_ = pullAnim.Get()
+				_ = o.chromeSig.Get()
+				rootEl.Repaint()
+				stageEl.Repaint()
+			})
+			root.Draw(func(pt *ui.Painter, r ui.Rect) {
+				p := m.palette()
+				now := pt.Now()
+				since := secsOf(now.Sub(o.openAt))
+				out := float32(0)
+				if !o.closing.IsZero() {
+					out = oClamp(secsOf(now.Sub(o.closing)) / onbFly)
+				}
+				cover := float32(1)
+				if o.replay {
+					cover = oClamp(since / 0.35)
+				}
+				if !o.closing.IsZero() {
+					cover = min(cover, 1-oClamp((out-0.12)/0.62))
+				}
+				pt.Fill(r, p.Theme.Background.Alpha(cover), 0)
+			})
+
+			root.Children(func() {
+				// Keys: the arrows, Enter, Escape; a swipe's back and forward.
+				next := func() {
+					if o.stepSig.Peek() == onbSteps-1 {
+						o.finish = "done"
+					} else {
+						o.pending = 1
+					}
+					stepLoop.Start()
+				}
+				prev := func() {
+					o.pending = -1
+					stepLoop.Start()
+				}
+				ui.Show(func() bool { return !o.closingSig.Get() }, func() {
+					ui.Shortcut(0, ui.KeyRight, func() {
+						if ui.Untrack(rtlFn) {
+							prev()
+						} else {
+							o.pending = 1
+							stepLoop.Start()
 						}
 					})
-				}
-			})
-
-			// The words.
-			cw := min(560, w-64)
-			words := ui.Box(c.Key("copy")).Absolute().Left((w - cw) / 2).Top(copyY).Width(cw).Height(112)
-			words.Opacity(chrome).Translate(pull*0.8, 0).ChildExit(ui.Motion{X: -24 * sd})
-			words.Children(func() {
-				if since < 0.05 {
-					return // the next frame, once its box was there, brings them in
-				}
-				// The words that leave are gone before the new ones come, so that
-				// the two never read over each other.
-				delay := 170 * time.Millisecond
-				if o.step == 0 && now.Sub(o.at) < 200*time.Millisecond {
-					delay = 380 * time.Millisecond // after the compass
-					if !o.replay {
-						delay = 900 * time.Millisecond
-					}
-				}
-				if rm {
-					delay = 0
-				}
-				title, body := onbCopy(o.step)
-				in := func(d time.Duration) ui.ElementTransition {
-					return ui.ElementTransition{Enter: &ui.Motion{X: 32 * sd}, Animation: &ui.Animation{Duration: 560 * time.Millisecond, Delay: d, Ease: easeOut}}
-				}
-				col := ui.Column(c.Key(o.step)).Absolute().Left(0).Top(0).Width(cw).AlignItems(ui.Center).Gap(10)
-				col.Transition(ui.ElementTransition{Exit: &ui.Motion{X: -24 * sd}, ExitDuration: 150 * time.Millisecond, ExitEase: ui.EaseIn})
-				col.Children(func() {
-					ui.Text(c, title).FontSize(26).FontWeight(700).TextAlign(ui.Center).Wrap().Transition(in(delay))
-					ui.Text(c, body).FontSize(14.5).LineHeight(1.5).TextColor(p.TextMuted).TextAlign(ui.Center).Wrap().MaxWidth(480).Transition(in(delay + 80*time.Millisecond))
-				})
-			})
-
-			// Skip, and the way to drag the window.
-			bar := c.TitleBar()
-			end := float32(20)
-			if c.Direction() != ui.RightToLeft && bar.Right > 0 {
-				end += bar.Right
-			}
-			top := ui.Row(c.Key("top")).Absolute().Left(0).Top(0).Width(w).Height(max(bar.Height, 44) + 8).PaddingEnd(end).Gap(4).AlignItems(ui.Center).Justify(ui.End).DragWindow()
-			top.Opacity(chrome)
-			top.Children(func() {
-				// The guide's sound, on and off.
-				muted := onbMuted()
-				snd := m.onbSoundButton(c, muted, rm)
-				enterPose(c, snd, ui.Pose{Y: -6, Fade: 1}, ui.Animation{Duration: 500 * time.Millisecond, Delay: m.onbChromeDelay(rm), Ease: easeOut})
-				if snd.Clicked() {
-					onbMute(!muted)
-					if muted {
-						m.onbScore(onbSceneScore(o.step), rm)
-					}
-				}
-				last := o.step == onbSteps-1
-				skip := m.onbButton(c, "skip", locales.OnbSkip(), "quiet")
-				skip.Opacity(skip.AnimateTo("shown", b2f(!last), ui.Animation{Duration: 200 * time.Millisecond, NonMotion: true})).Disabled(last || closing).AccessHidden(last)
-				enterPose(c, skip, ui.Pose{Y: -6, Fade: 1}, ui.Animation{Duration: 500 * time.Millisecond, Delay: m.onbChromeDelay(rm), Ease: easeOut})
-				if skip.Clicked() {
-					o.finish = "skip"
-				}
-			})
-
-			// Back, where the guide is, and on.
-			foot := ui.Row(c.Key("foot")).Absolute().Left(0).Width(w).Top(h-76).Height(76).Padding(0, 28).AlignItems(ui.Center)
-			foot.Opacity(chrome)
-			enterPose(c, foot, ui.Pose{Y: 10, Fade: 1}, ui.Animation{Duration: 560 * time.Millisecond, Delay: m.onbChromeDelay(rm), Ease: easeOut})
-			foot.Children(func() {
-				ui.Row(c).Grow(1).Basis(0).Children(func() {
-					b := m.onbButton(c, "back", locales.CommonBack(), "")
-					b.Opacity(b.AnimateTo("shown", b2f(o.step > 0), ui.Animation{Duration: 200 * time.Millisecond, NonMotion: true})).Disabled(o.step == 0 || closing).AccessHidden(o.step == 0)
-					if b.Clicked() {
-						o.pending = -1
-					}
-				})
-				m.onbDots(c)
-				ui.Row(c).Grow(1).Basis(0).Justify(ui.End).Gap(8).Children(func() {
-					last := o.step == onbSteps-1
-					if last && len(m.pv.Items) == 0 {
-						b := m.onbButton(c, "profiles", locales.OnbAddProfile(), "")
-						b.Transition(ui.ElementTransition{Enter: &ui.Motion{X: 12 * sd}, Duration: 300 * time.Millisecond, Ease: easeOut})
-						if b.Clicked() {
-							o.finish = "profiles"
+					ui.Shortcut(0, ui.KeyLeft, func() {
+						if ui.Untrack(rtlFn) {
+							o.pending = 1
+							stepLoop.Start()
+						} else {
+							prev()
 						}
+					})
+					ui.Shortcut(0, ui.KeyForward, func() { o.pending = 1; stepLoop.Start() })
+					ui.Shortcut(0, ui.KeyBack, prev)
+					ui.Shortcut(0, ui.KeyEnter, next)
+					ui.Shortcut(0, ui.KeyEscape, func() { o.finish = "skip"; stepLoop.Start() })
+				})
+
+				// The stage: the dial, the scenes, and the compass.
+				st := ui.Box().Key("stage").Style(
+					style.Position(style.Absolute),
+					style.Left(func() float32 { stg, _, _, _ := layoutFn(); return stg.X }),
+					style.Top(func() float32 { stg, _, _, _ := layoutFn(); return stg.Y }),
+					style.Width(func() float32 { stg, _, _, _ := layoutFn(); return stg.W }),
+					style.Height(func() float32 { stg, _, _, _ := layoutFn(); return stg.H }),
+					style.X(pullAnim.Get),
+				)
+				stageEl = st
+				st.Draw(func(pt *ui.Painter, r ui.Rect) {
+					now := pt.Now()
+					since := secsOf(now.Sub(o.openAt))
+					out := float32(0)
+					if !o.closing.IsZero() {
+						out = oClamp(secsOf(now.Sub(o.closing)) / onbFly)
 					}
-					label := locales.CommonNext()
-					if last {
-						label = locales.OnbStart()
+					cover := float32(1)
+					if o.replay {
+						cover = oClamp(since / 0.35)
 					}
-					b := m.onbButton(c, "next", label, "primary")
-					if b.Clicked() {
-						next()
+					if !o.closing.IsZero() {
+						cover = min(cover, 1-oClamp((out-0.12)/0.62))
 					}
+					closing := !o.closing.IsZero()
+					m.onbDraw(pt, r, onbFrame{now: now, rm: rm, rtl: ui.Untrack(rtlFn), nx: nxAnim.Peek(), ny: nyAnim.Peek(), cover: cover, out: out, since: since})
+					if !rm || now.Sub(o.at) < time.Second || closing {
+						pt.AnimationFrame()
+					}
+				})
+
+				sdFn := func() float32 {
+					sd := o.dir
+					if rtlFn() {
+						return -sd
+					}
+					return sd
+				}
+
+				// What a scene has besides its drawing.
+				props := ui.Row().Key("props").Style(
+					style.Position(style.Absolute), style.Left(0),
+					style.Width(func() float32 { _, _, w, _ := layoutFn(); return w }),
+					style.Top(func() float32 { stg, _, _, _ := layoutFn(); return stg.Y + stg.H + 18 }),
+					style.Height(34), style.Justify(style.Center), style.Align(style.Center),
+					style.Opacity(o.chromeSig),
+					style.X(func() float32 { return pullAnim.Get() * 0.6 }),
+				)
+				props.Children(func() {
+					ui.Show(func() bool { return o.stepSig.Get() == 1 && o.wordsSig.Get() }, func() {
+						sd := ui.Untrack(sdFn)
+						row := ui.Row().Key("modes").Style(
+							style.Enter(style.Y(8), style.Opacity(0)),
+							style.Exit(style.X(-20*sd), style.Opacity(0)),
+							ui.Animate(&ui.Transition{
+								Position: true, Size: true, Colors: true, Shadow: true, Pose: true, Opacity: true,
+								ExitDuration: 150 * time.Millisecond, ExitDelay: -1,
+								Animation: ui.Animation{Duration: 420 * time.Millisecond, Delay: 260 * time.Millisecond, Ease: easeOut},
+							}),
+						)
+						row.Children(func() {
+							modeFn := func() int {
+								if o.mode >= 0 {
+									return o.mode
+								}
+								return o.modeSig.Get()
+							}
+							m.segmented("mode", modeFn, func(i int) {
+								now := c.Now()
+								t := secsOf(now.Sub(o.at))
+								k := m.onbMode(t, now)
+								o.mode, o.modeAt, o.modeFrom, o.modeTo = i, now, k, float32(i)
+								o.modeSig.Set(i)
+							}, locales.SettingsSystemProxy, locales.SettingsTun)
+						})
+					})
+				})
+
+				// The words.
+				cwFn := func() float32 { _, _, w, _ := layoutFn(); return min(560, w-64) }
+				words := ui.Box().Key("copy").Style(
+					style.Position(style.Absolute),
+					style.Left(func() float32 { _, _, w, _ := layoutFn(); return (w - cwFn()) / 2 }),
+					style.Top(func() float32 { _, cy, _, _ := layoutFn(); return cy }),
+					style.Width(cwFn), style.Height(112),
+					style.Opacity(o.chromeSig),
+					style.X(func() float32 { return pullAnim.Get() * 0.8 }),
+				)
+				words.Children(func() {
+					ui.Show(o.wordsSig, func() {
+						ui.DynamicOn(o.stepSig.Get, func(step int) {
+							sd := ui.Untrack(sdFn)
+							now := c.Now()
+							delay := 170 * time.Millisecond
+							if step == 0 && now.Sub(o.at) < 200*time.Millisecond {
+								delay = 380 * time.Millisecond // after the compass
+								if !o.replay {
+									delay = 900 * time.Millisecond
+								}
+							}
+							if rm {
+								delay = 0
+							}
+							title, body := onbCopy(step)
+							in := func(d time.Duration) style.Attr {
+								return style.Of(
+									style.Enter(style.X(32*sd), style.Opacity(0)),
+									ui.Animate(&ui.Transition{Position: true, Size: true, Colors: true, Shadow: true, Pose: true, Opacity: true, Animation: ui.Animation{Duration: 560 * time.Millisecond, Delay: d, Ease: easeOut}}),
+								)
+							}
+							col := ui.Column().Key(step).Style(
+								style.Position(style.Absolute), style.Left(0), style.Top(0),
+								style.Width(cwFn), style.Align(style.Center), style.Gap(10),
+								style.Exit(style.X(-24*sd), style.Opacity(0)),
+								ui.Animate(&ui.Transition{Position: true, Size: true, Colors: true, Shadow: true, Pose: true, Opacity: true, ExitDuration: 150 * time.Millisecond, ExitEase: ui.EaseIn}),
+							)
+							col.Children(func() {
+								ui.Text(title).Style(style.FontSize(26), style.FontWeight(700), style.TextAlign(style.Center), in(delay))
+								ui.Text(body).Style(style.FontSize(14.5), style.LineHeight(1.5), style.TextColor(style.Palette.TextMuted), style.TextAlign(style.Center), style.MaxWidth(480), in(delay+80*time.Millisecond))
+							})
+						})
+					})
+				})
+
+				// Skip, and the way to drag the window.
+				barFn := c.TitleBar()
+				endFn := func() float32 {
+					bar := barFn.Get()
+					end := float32(20)
+					if !rtlFn() && bar.Right > 0 {
+						end += bar.Right
+					}
+					return end
+				}
+				top := ui.Row().Key("top").Style(
+					style.Position(style.Absolute), style.Left(0), style.Top(0),
+					style.Width(func() float32 { _, _, w, _ := layoutFn(); return w }),
+					style.Height(func() float32 { return max(barFn.Get().Height, 44) + 8 }),
+					style.PaddingEnd(endFn), style.Gap(4), style.Align(style.Center), style.Justify(style.End),
+					style.Opacity(o.chromeSig),
+				).DragWindow()
+				top.Children(func() {
+					// The guide's sound, on and off.
+					snd := m.onbSoundButton(o.mutedSig, rm)
+					enterPose(snd, style.Transform{Y: -6}, ui.Animation{Duration: 500 * time.Millisecond, Delay: m.onbChromeDelay(rm), Ease: easeOut})
+					snd.OnClick(func() {
+						muted := o.mutedSig.Peek()
+						nextMuted := !muted
+						onbMute(nextMuted)
+						o.mutedSig.Set(nextMuted)
+						if muted {
+							m.onbScore(onbSceneScore(o.stepSig.Peek()), rm)
+						}
+					})
+					lastFn := func() bool { return o.stepSig.Get() == onbSteps-1 }
+					skipOp := ui.AnimateTo(func() float32 { return b2f(!lastFn()) }, ui.Animation{Duration: 200 * time.Millisecond, NonMotion: true})
+					skip := m.onbButton("skip", locales.OnbSkip, "quiet").
+						Style(style.Opacity(skipOp.Get)).
+						Disabled(func() bool { return lastFn() || o.closingSig.Get() }).
+						AccessHidden(lastFn)
+					enterPose(skip, style.Transform{Y: -6}, ui.Animation{Duration: 500 * time.Millisecond, Delay: m.onbChromeDelay(rm), Ease: easeOut})
+					skip.OnClick(func() {
+						o.finish = "skip"
+						stepLoop.Start()
+					})
+				})
+
+				// Back, where the guide is, and on.
+				foot := ui.Row().Key("foot").Style(
+					style.Position(style.Absolute), style.Left(0),
+					style.Width(func() float32 { _, _, w, _ := layoutFn(); return w }),
+					style.Top(func() float32 { _, _, _, h := layoutFn(); return h - 76 }),
+					style.Height(76), style.Padding(0, 28), style.Align(style.Center),
+					style.Opacity(o.chromeSig),
+				)
+				enterPose(foot, style.Transform{Y: 10}, ui.Animation{Duration: 560 * time.Millisecond, Delay: m.onbChromeDelay(rm), Ease: easeOut})
+				foot.Children(func() {
+					ui.Row().Style(style.Grow(1), style.Basis(0)).Children(func() {
+						firstStep := func() bool { return o.stepSig.Get() == 0 }
+						backOp := ui.AnimateTo(func() float32 { return b2f(!firstStep()) }, ui.Animation{Duration: 200 * time.Millisecond, NonMotion: true})
+						b := m.onbButton("back", locales.CommonBack, "").
+							Style(style.Opacity(backOp.Get)).
+							Disabled(func() bool { return firstStep() || o.closingSig.Get() }).
+							AccessHidden(firstStep)
+						b.OnClick(func() {
+							o.pending = -1
+							stepLoop.Start()
+						})
+					})
+					m.onbDots()
+					ui.Row().Style(style.Grow(1), style.Basis(0), style.Justify(style.End), style.Gap(8)).Children(func() {
+						lastFn := func() bool { return o.stepSig.Get() == onbSteps-1 }
+						ui.Show(func() bool { return lastFn() && len(m.pvRead().Items) == 0 }, func() {
+							sd := ui.Untrack(sdFn)
+							b := m.onbButton("profiles", locales.OnbAddProfile, "").Style(
+								style.Enter(style.X(12*sd), style.Opacity(0)),
+								ui.Animate(&ui.Transition{Position: true, Size: true, Colors: true, Shadow: true, Pose: true, Opacity: true, Animation: ui.Animation{Duration: 300 * time.Millisecond, Ease: easeOut}}),
+							)
+							b.OnClick(func() {
+								o.finish = "profiles"
+								stepLoop.Start()
+							})
+						})
+						labelFn := func() string {
+							if lastFn() {
+								return locales.OnbStart()
+							}
+							return locales.CommonNext()
+						}
+						b := m.onbButton("next", labelFn, "primary")
+						b.OnClick(next)
+					})
 				})
 			})
 		})
@@ -407,34 +661,31 @@ func onbCopy(step int) (string, string) {
 
 // onbButton is one of the guide's buttons: "primary", "quiet" (smaller,
 // for Skip) or "" (plain, no fill until the pointer is on it).
-func (m *mainUI) onbButton(c *ui.Context, key, label, variant string) ui.Element {
-	p := m.pal
-	b := ui.ButtonBase(c.Key(key)).Row().Height(38).Padding(0, 18).Radius(12).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Label(label)
-	bg, fg := ui.Transparent, p.Text2
+func (m *mainUI) onbButton(key, label any, variant string) ui.Element {
+	b := ui.ButtonBase().Key(key).Style(
+		style.Direction(style.Horizontal), style.Height(38), style.Padding(0, 18), style.Radius(12),
+		style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true),
+		style.Pressed(style.Scale(0.97)),
+		ui.Animate(&ui.Transition{Colors: true, Shadow: true, Width: true, Pose: true, Animation: ui.Animation{Duration: 280 * time.Millisecond, Ease: easeStd}}),
+	).Label(readStrFn(label))
+	var fg any = m.cText2
 	switch variant {
 	case "primary":
-		bg, fg = p.Accent, p.AccentText
-		if b.Hovered() {
-			bg = p.AccentHover
-		}
-		b.MinWidth(112)
+		fg = style.Palette.AccentText
+		b.Style(
+			style.MinWidth(112),
+			style.Background(style.Palette.Accent),
+			style.Hover(style.Background(style.Palette.AccentHover)),
+		)
 	case "quiet":
-		b.Height(30).Padding(0, 12).Radius(9)
-		fg = p.TextMuted
-		if b.Hovered() {
-			bg, fg = p.SurfaceHover, p.Text2
-		}
+		fg = func() style.Color { return m.palette().TextMuted }
+		b.Style(
+			style.Height(30), style.Padding(0, 12), style.Radius(9),
+			style.Hover(style.Background(style.Palette.SurfaceHover)),
+		)
 	default:
-		if b.Hovered() {
-			bg = p.SurfaceHover
-		}
+		b.Style(style.Hover(style.Background(style.Palette.SurfaceHover)))
 	}
-	s := float32(1)
-	if b.Pressed() {
-		s = 0.97
-	}
-	b.Background(bg).AnimatePose(ui.Pose{Scale: s}, pressSpring)
-	b.Transition(ui.ElementTransition{Colors: true, Shadows: true, Width: true, Animation: &ui.Animation{Duration: 280 * time.Millisecond, Ease: easeStd}})
 	b.Children(func() {
 		size, weight := float32(14), 600
 		if variant == "quiet" {
@@ -442,70 +693,89 @@ func (m *mainUI) onbButton(c *ui.Context, key, label, variant string) ui.Element
 		}
 		// NoWrap rather than SingleLine: a weighted Arabic label measures
 		// narrower than it draws, and SingleLine cuts it short.
-		ui.Text(c, label).FontSize(size).FontWeight(weight).TextColor(fg).NoWrap()
+		ui.Text(readStrFn(label)).Style(style.FontSize(size), style.FontWeight(style.Weight(weight)), style.TextColor(readColorFn(fg)), style.NoWrap(true))
 	})
 	return b
 }
 
 // onbDots is where the guide is: a dot a step, the current one drawn out
 // long, the soft fill of those passed, each a way to its step.
-func (m *mainUI) onbDots(c *ui.Context) {
-	p, o := m.pal, &m.onb
-	ui.Row(c.Key("dots")).Gap(2).AlignItems(ui.Center).Shrink(0).Children(func() {
+func (m *mainUI) onbDots() {
+	o := m.onb.ensure()
+	ui.Row().Key("dots").Style(style.Gap(2), style.Align(style.Center), style.NoShrink(true)).Children(func() {
 		for i := range onbSteps {
-			b := ui.ButtonBase(c.Key(i)).Height(24).Padding(0, 4).AlignItems(ui.Center).Justify(ui.Center).
+			i := i
+			hot := ui.NewSignal(false)
+			selFn := func() bool { return o.stepSig.Get() == i }
+			b := ui.ButtonBase().Key(i).Style(style.Height(24), style.Padding(0, 4), style.Align(style.Center), style.Justify(style.Center)).
 				Label(locales.OnbStep(strconv.Itoa(i+1), strconv.Itoa(onbSteps)))
-			col := p.Faint.Alpha(0.6)
-			switch {
-			case i == o.step:
-				col = p.Accent
-			case i < o.step:
-				col = p.TextMuted.Alpha(0.7)
-			case b.Hovered():
-				col = p.TextMuted
-			}
-			width := float32(6)
-			if i == o.step {
-				width = 24
-			}
-			b.AccessSelected(i == o.step)
+			b.AccessSelected(selFn)
+			b.OnHover(hot.Set)
+			wAnim := ui.AnimateTo(func() float32 {
+				if selFn() {
+					return 24
+				}
+				return 6
+			}, ui.Animation{Spring: ui.SpringOptions{Duration: 420 * time.Millisecond, Bounce: 0.25}})
+			colAnim := ui.AnimateColorTo(func() style.Color {
+				p := m.palette()
+				step := o.stepSig.Get()
+				switch {
+				case i == step:
+					return p.Accent
+				case i < step:
+					return p.TextMuted.Alpha(0.7)
+				case hot.Get():
+					return p.TextMuted
+				}
+				return p.Faint.Alpha(0.6)
+			}, ui.Animation{Duration: 240 * time.Millisecond})
 			b.Children(func() {
-				dot := ui.Box(c).Height(6).Radius(3)
-				dot.Width(dot.AnimateTo("w", width, ui.Animation{Spring: ui.SpringOptions{Duration: 420 * time.Millisecond, Bounce: 0.25}}))
-				dot.Background(dot.AnimateColor("c", col, ui.Animation{Duration: 240 * time.Millisecond}))
+				ui.Box().Style(style.Height(6), style.Radius(3), style.Width(wAnim.Get), style.Background(colAnim.Get))
 			})
-			if b.Clicked() && i != o.step {
-				o.jump = i
-			}
+			b.OnClick(func() {
+				if o.stepSig.Peek() != i {
+					o.jump = i
+					if o.wake != nil {
+						o.wake()
+					}
+				}
+			})
 		}
 	})
 }
 
 // onbScroll turns a trackpad's sideways swipe into a step, pulling the
 // stage along until it does.
-func (m *mainUI) onbScroll(ev ui.InputEvent, rtl bool) bool {
-	o := &m.onb
-	if ev.Kind != ui.InputScroll || !o.closing.IsZero() {
+func (m *mainUI) onbScroll(ev ui.ScrollEvent, rtl bool, now time.Time) bool {
+	o := m.onb.ensure()
+	if !o.closing.IsZero() {
 		return false
 	}
 	if !ev.Precise || abs32(ev.DX) <= abs32(ev.DY) {
 		return true // nothing behind the guide scrolls
 	}
-	if ev.Momentum || ev.Time.Sub(o.turnAt) < 450*time.Millisecond {
+	if ev.Momentum || now.Sub(o.turnAt) < 450*time.Millisecond {
 		o.swipe = 0
+		o.pullSig.Set(0)
 		return true
 	}
-	if ev.Time.Sub(o.swipeAt) > 240*time.Millisecond {
+	if now.Sub(o.swipeAt) > 240*time.Millisecond {
 		o.swipe = 0
 	}
 	o.swipe += ev.DX
-	o.swipeAt = ev.Time
+	o.swipeAt = now
+	o.pullSig.Set(-max(-24, min(24, o.swipe*0.3)))
 	if abs32(o.swipe) > 64 {
 		d := 1
 		if (o.swipe < 0) != rtl {
 			d = -1
 		}
-		o.pending, o.swipe, o.turnAt = d, 0, ev.Time
+		o.pending, o.swipe, o.turnAt = d, 0, now
+		o.pullSig.Set(0)
+	}
+	if o.wake != nil {
+		o.wake()
 	}
 	return true
 }
@@ -518,8 +788,9 @@ func abs32(x float32) float32 {
 }
 
 // onbGo goes to step to.
-func (m *mainUI) onbGo(c *ui.Context, to int, stage ui.Rect) {
-	o := &m.onb
+func (m *mainUI) onbGo(to int, stage ui.Rect) {
+	c := ui.Current()
+	o := m.onb.ensure()
 	to = min(onbSteps-1, max(0, to))
 	if to == o.step {
 		return
@@ -534,20 +805,33 @@ func (m *mainUI) onbGo(c *ui.Context, to int, stage ui.Rect) {
 	o.step, o.at = to, now
 	if to == 1 {
 		o.mode = -1
+		o.modeSig.Set(0)
 	}
-	m.onbScore(onbSceneScore(to), c.Preferences().ReduceMotion)
-	c.Invalidate()
+	m.onbScore(onbSceneScore(to), ui.Untrack(func() bool { return c.Preferences().ReduceMotion }))
+	o.stepSig.Set(to)
+	if o.wake != nil {
+		o.wake()
+	}
 }
 
 // onbFinish ends the guide: how, "done", "skip" or "profiles", which goes
 // on to add a subscription. The first run's guide is seen once ended.
-func (m *mainUI) onbFinish(c *ui.Context, how string, stage ui.Rect) {
-	o := &m.onb
+func (m *mainUI) onbFinish(how string, stage ui.Rect) {
+	c := ui.Current()
+	o := m.onb.ensure()
 	now := c.Now()
 	o.from = m.onbPoseAt(now, stage, c.Direction() == ui.RightToLeft)
 	o.closing, o.open = now, false
-	if !m.st.UI.OnboardingSeen && m.st.Theme != "" {
-		m.st.UI.OnboardingSeen = true // at once; the settings confirm
+	st := m.st
+	if m.stSig != nil {
+		st = m.stSig.Peek()
+	}
+	if !st.UI.OnboardingSeen && st.Theme != "" {
+		st.UI.OnboardingSeen = true // at once; the settings confirm
+		m.st = st
+		if m.stSig != nil {
+			m.stSig.Set(st)
+		}
 		m.patch(map[string]any{"ui": map[string]any{"onboardingSeen": true, "tourInvites": config.TourInviteLaunches}})
 	} else {
 		m.endTourInvites() // played from the settings
@@ -560,7 +844,11 @@ func (m *mainUI) onbFinish(c *ui.Context, how string, stage ui.Rect) {
 	} else {
 		onbHush(150 * time.Millisecond)
 	}
-	c.Invalidate()
+	o.openSig.Set(false)
+	o.closingSig.Set(true)
+	if o.wake != nil {
+		o.wake()
+	}
 }
 
 // ---- The compass ----
@@ -629,10 +917,10 @@ func (m *mainUI) onbScenePose(step int, t float32, r ui.Rect, rtl bool) onbPose 
 // draws itself round, and the M lands last. From 0.95 s on it is whole.
 func drawCompassBuilt(p *ui.Painter, cx, cy, size, turn, t float32) {
 	k := size / compassBox
-	at := func(rot float32) ui.Transform {
+	at := func(rot float32) ui.Matrix {
 		return ui.Translation(-compassCX, -compassCY).Then(ui.Rotation(rot)).Then(ui.Scaling(k, k)).Then(ui.Translation(cx, cy))
 	}
-	ringBlue := ui.Hex("#0283c0")
+	ringBlue := style.Hex("#0283c0")
 	// The wheel: a stroke goes round, and the wheel fills in under it.
 	trace := easeOut(oClamp((t - 0.05) / 0.55))
 	fill := oClamp((t - 0.45) / 0.35)
@@ -640,13 +928,15 @@ func drawCompassBuilt(p *ui.Painter, cx, cy, size, turn, t float32) {
 		rb := compass.ring.Bounds()
 		rad := rb.W / 2 * 0.95
 		ring := (&ui.Path{}).Circle(compassCX, compassCY, rad).Trim(0, trace)
-		p.Transform(at(-90), 0, 0, func() { p.StrokePath(ring, rb.W*0.05, ringBlue.Alpha(1-fill)) })
+		p.Transform(at(-90), func() {
+			p.StrokePath(ring, rb.W*0.05, ringBlue.Alpha(1-fill))
+		})
 	}
 	if fill > 0 {
 		s := 0.94 + 0.06*easeOut(fill)
-		p.Transform(at(0).Then(ui.Translation(-cx, -cy)).Then(ui.Scaling(s, s)).Then(ui.Translation(cx, cy)), 0, 0, func() {
+		p.Transform(at(0).Then(ui.Translation(-cx, -cy)).Then(ui.Scaling(s, s)).Then(ui.Translation(cx, cy)).Around(0, 0), func() {
 			p.FillPath(compass.ring, ringBlue.Alpha(fill))
-			p.FillPath(compass.inlay, ui.Hex("#fafcfc").Alpha(fill))
+			p.FillPath(compass.inlay, style.Hex("#fafcfc").Alpha(fill))
 		})
 	}
 	// The facets, each from the side it points to.
@@ -669,7 +959,7 @@ func drawCompassBuilt(p *ui.Painter, cx, cy, size, turn, t float32) {
 		}
 		alpha := oClamp(e * 2.2)
 		local := ui.Translation(-(b.X + b.W/2), -(b.Y + b.H/2)).Then(ui.Rotation(spin)).Then(ui.Translation(b.X+b.W/2+ux*off, b.Y+b.H/2+uy*off))
-		p.Transform(local.Then(at(turn-compassTilt)), 0, 0, func() {
+		p.Transform(local.Then(at(turn-compassTilt)).Around(0, 0), func() {
 			p.ClipPath(kite.clip, func() {
 				for _, f := range kite.facets {
 					p.FillPath(f.path, f.color.Alpha(alpha))
@@ -680,9 +970,9 @@ func drawCompassBuilt(p *ui.Painter, cx, cy, size, turn, t float32) {
 	// The M lands, upright.
 	if e := oClamp((t - 0.62) / 0.33); e > 0 {
 		s := 1 + 0.35*(1-easeBack(e))
-		p.Transform(at(0).Then(ui.Translation(-cx, -cy)).Then(ui.Scaling(s, s)).Then(ui.Translation(cx, cy)), 0, 0, func() {
-			p.StrokePath(compass.m, 5.6, ui.Hex("#fafcfc").Alpha(e))
-			p.FillPath(compass.m, ui.Hex("#026b9c").Alpha(e))
+		p.Transform(at(0).Then(ui.Translation(-cx, -cy)).Then(ui.Scaling(s, s)).Then(ui.Translation(cx, cy)).Around(0, 0), func() {
+			p.StrokePath(compass.m, 5.6, style.Hex("#fafcfc").Alpha(e))
+			p.FillPath(compass.m, style.Hex("#026b9c").Alpha(e))
 		})
 	}
 }
@@ -740,14 +1030,14 @@ func (s *onbScene) x(f float32) float32 {
 
 func (s *onbScene) y(f float32) float32 { return s.r.Y + f*s.r.H + s.dy }
 
-func (s *onbScene) circle(x, y, r float32, col ui.Color) {
+func (s *onbScene) circle(x, y, r float32, col style.Color) {
 	if r > 0 {
 		s.pt.FillPath((&ui.Path{}).Circle(x, y, r), col)
 	}
 }
 
 // icon draws an icon popping in at k, centered at x, y.
-func (s *onbScene) icon(ic *ui.SVG, x, y, size float32, col ui.Color, k float32) {
+func (s *onbScene) icon(ic *ui.SVG, x, y, size float32, col style.Color, k float32) {
 	if k <= 0.02 {
 		return
 	}
@@ -755,7 +1045,7 @@ func (s *onbScene) icon(ic *ui.SVG, x, y, size float32, col ui.Color, k float32)
 	col = col.Alpha(oClamp(k))
 	if q := 0.6 + 0.4*k; q < 0.995 || q > 1.005 {
 		// At its own size, scaled: see image.
-		s.pt.Transform(ui.Scaling(q, q), x, y, func() { s.pt.Icon(ic, r, col) })
+		s.pt.Transform(ui.Scaling(q, q).Around(x, y), func() { s.pt.Icon(ic, r, col) })
 		return
 	}
 	s.pt.Icon(ic, r, col)
@@ -774,28 +1064,29 @@ func (s *onbScene) image(src ui.ImageSource, r ui.Rect, k float32) {
 	// At its own size, scaled by a transform: a picture drawn at another
 	// size every frame of a pop is drawn anew every frame.
 	cx, cy := r.X+r.W/2, r.Y+r.H/2
-	s.pt.Transform(ui.Scaling(q, q), cx, cy, func() { s.pt.Image(src, r, ui.Contain) })
+	s.pt.Transform(ui.Scaling(q, q).Around(cx, cy), func() { s.pt.Image(src, r, ui.Contain) })
 }
 
 // text draws a line with its start at x and its middle at y.
-func (s *onbScene) text(x, y float32, str string, size float32, weight int, col ui.Color, center bool) {
+func (s *onbScene) text(x, y float32, str string, size float32, weight int, col style.Color, center bool) {
 	if col.A == 0 {
 		return // a span with no color takes the theme's
 	}
-	span := ui.Span{Text: str, Size: size, Weight: weight, Color: col}
-	w, h := s.pt.MeasureText(0, span)
+	st := style.Of(style.FontSize(size), style.FontWeight(style.Weight(weight)), style.TextColor(col))
+	layout := s.pt.ShapeText(str, st, 0)
+	w, h := layout.Width, layout.Height
 	if center {
 		x -= w / 2
 	} else if s.rtl {
 		x -= w
 	}
-	s.pt.RichText(x, y-h/2, 0, span)
+	s.pt.Text(layout, x, y-h/2, col)
 }
 
 // onbDraw draws the stage: the dial behind, the scene leaving and the one
 // coming, and the compass over them.
 func (m *mainUI) onbDraw(pt *ui.Painter, r ui.Rect, f onbFrame) {
-	o, p := &m.onb, m.pal
+	o, p := &m.onb, m.palette()
 	now := f.now
 	t := secsOf(now.Sub(o.at))
 	show := f.cover * (1 - oClamp(f.out/0.35)) // the scenes, as the guide opens and ends
@@ -933,7 +1224,7 @@ func (m *mainUI) onbDraw(pt *ui.Painter, r ui.Rect, f onbFrame) {
 // itself round as the guide opens and turns a mark on with each step, the
 // step's own mark coming to the top.
 func (m *mainUI) onbDial(pt *ui.Painter, r ui.Rect, now time.Time, f onbFrame, a, lx, ly float32) {
-	o, p := &m.onb, m.pal
+	o, p := &m.onb, m.palette()
 	if a <= 0.01 {
 		return
 	}
@@ -1017,7 +1308,7 @@ func (s *onbScene) welcome() {
 		if !s.rm {
 			size *= 1 + 0.22*float32(math.Sin(float64(s.t)*2.2+float64(i)*1.3))
 		}
-		drawSparkle(s.pt, x, y, size, ui.Hex(hex).Alpha(s.f(0.1+float32(i)*0.08, 0.3)))
+		drawSparkle(s.pt, x, y, size, style.Hex(hex).Alpha(s.f(0.1+float32(i)*0.08, 0.3)))
 	}
 }
 
@@ -1070,7 +1361,7 @@ func cubicPath(p [4][2]float32) *ui.Path {
 // bends its line into the compass too. What has passed the compass takes
 // its color.
 func (s *onbScene) traffic() {
-	m, p, u, fw, cp := s.m, s.m.pal, s.u, s.fw, s.cp
+	m, p, u, fw, cp := s.m, s.m.palette(), s.u, s.fw, s.cp
 	box := s.r.H * 0.17
 	ax := s.x(0.1)
 	ys := []float32{s.y(0.2), s.y(0.5), s.y(0.8)}
@@ -1241,7 +1532,7 @@ func onbNodeTurn(t float32, r ui.Rect, rtl bool) float32 {
 }
 
 func (s *onbScene) nodes() {
-	p, u := s.m.pal, s.u
+	p, u := s.m.palette(), s.u
 	tiles := onbNodeTiles(s.r, s.rtl)
 	for i := range tiles {
 		tiles[i].X += s.dx
@@ -1305,7 +1596,7 @@ func (s *onbScene) nodes() {
 			spin := s.t * 400
 			arc := (&ui.Path{}).Circle(0, 0, 5*u).Trim(0, 0.7)
 			cx := tx + s.fw*6*u
-			s.pt.Transform(ui.Rotation(spin).Then(ui.Translation(cx, ty)), 0, 0, func() {
+			s.pt.Transform(ui.Rotation(spin).Then(ui.Translation(cx, ty)), func() {
 				s.pt.StrokePath(arc, 1.5*u, p.TextMuted.Alpha(s.a*oClamp(k*2)))
 			})
 		} else {
@@ -1402,7 +1693,7 @@ func onbMiniWindow(r ui.Rect, rtl bool) onbMini {
 // tiles: a small window of the app; a pointer opens a tile, which grows
 // to fill the window and goes back to its place, one tile after another.
 func (s *onbScene) tiles() {
-	p, u := s.m.pal, s.u
+	p, u := s.m.palette(), s.u
 	mw := onbMiniWindow(s.r, s.rtl)
 	move := func(r ui.Rect) ui.Rect { r.X += s.dx; r.Y += s.dy; return r }
 	k := s.k(0, 0.55)
@@ -1411,10 +1702,10 @@ func (s *onbScene) tiles() {
 	sc := 0.94 + 0.06*q
 	f := move(mw.frame)
 	cx, cy := f.X+f.W/2, f.Y+f.H/2
-	s.pt.Transform(ui.Translation(-cx, -cy).Then(ui.Scaling(sc, sc)).Then(ui.Translation(cx, cy)), 0, 0, func() {
+	s.pt.Transform(ui.Translation(-cx, -cy).Then(ui.Scaling(sc, sc)).Then(ui.Translation(cx, cy)), func() {
 		a := s.a * oClamp(k*1.6)
 		s.pt.Fill(f, p.Sidebar.Alpha(a), 14*u)
-		s.pt.Stroke(f, p.BorderStrong.Alpha(a), 14*u, 1)
+		s.pt.Border(f, p.BorderStrong.Alpha(a), 1, 14*u)
 		// Its window buttons, and the places of its rail.
 		for i := range 3 {
 			x := f.X + 12*u + float32(i)*9*u
@@ -1503,7 +1794,7 @@ func (s *onbScene) tiles() {
 		if open >= 0 && grow > 0 {
 			t := tiles[open]
 			r := ui.Rect{X: oLerp(t.X, cont.X, grow), Y: oLerp(t.Y, cont.Y, grow), W: oLerp(t.W, cont.W, grow), H: oLerp(t.H, cont.H, grow)}
-			s.pt.Shadow(r, 9*u, 0, 6*u, 18*u, 0, ui.RGBA(0, 0, 0, 0.16*grow*s.a))
+			s.pt.Shadow(r, 9*u, 0, 6*u, 18*u, 0, style.RGBA(0, 0, 0, 0.16*grow*s.a))
 			s.pt.Fill(r, p.Card.Alpha(s.a), 9*u)
 			s.miniTile(open, r, s.a, grow)
 		}
@@ -1523,10 +1814,10 @@ func (s *onbScene) tiles() {
 // miniTile draws what a tile of the small window holds, more of it as it
 // grows open.
 func (s *onbScene) miniTile(i int, r ui.Rect, a, grow float32) {
-	p, u := s.m.pal, s.u
+	p, u := s.m.palette(), s.u
 	pad := 8 * u
 	x := r.X + pad
-	bar := func(y, w, h float32, col ui.Color) {
+	bar := func(y, w, h float32, col style.Color) {
 		bx := x
 		if s.rtl {
 			bx = r.X + r.W - pad - w
@@ -1668,7 +1959,7 @@ func (s *onbScene) radarAt(cx, cy, deg, rad float32) (float32, float32) {
 }
 
 func (s *onbScene) radar() {
-	p, u, cp := s.m.pal, s.u, s.cp
+	p, u, cp := s.m.palette(), s.u, s.cp
 	cx, cy := s.x(0.5), s.y(0.5)
 	H := s.r.H
 	// The delays' rings, drawing themselves round from the top.
@@ -1678,7 +1969,7 @@ func (s *onbScene) radar() {
 			continue
 		}
 		ring := (&ui.Path{}).Circle(cx, cy, H*onbDelayRadius(ms)).Trim(0, k)
-		s.pt.Transform(ui.Rotation(-90), cx, cy, func() { s.pt.StrokePath(ring, 1, p.Border.Alpha(s.a)) })
+		s.pt.Transform(ui.Rotation(-90).Around(cx, cy), func() { s.pt.StrokePath(ring, 1, p.Border.Alpha(s.a)) })
 	}
 	// The ripples: a ring and a fainter one just behind it, thinning and
 	// fading as they spread.
@@ -1784,7 +2075,7 @@ func (s *onbScene) radar() {
 // more: Tailscale's mesh of devices on one side, sync's devices and the
 // cloud between them on the other.
 func (s *onbScene) more() {
-	p, u := s.m.pal, s.u
+	p, u := s.m.palette(), s.u
 	// Tailscale.
 	mx, my, mr := s.x(0.17), s.y(0.46), s.r.H*0.2
 	nodes := [4][2]float32{{mx, my - mr}, {mx + mr*1.05, my}, {mx, my + mr}, {mx - mr*1.05, my}}

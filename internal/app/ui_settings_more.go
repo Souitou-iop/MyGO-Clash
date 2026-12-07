@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/mygo-clash/mygo-clash/internal/app/locales"
@@ -48,44 +49,113 @@ type syncPage struct {
 	askText  string
 	askPass  bool
 	askDo    func(string)
+
+	dataVer      *ui.Signal[uint64]
+	busySig      *ui.Signal[string]
+	fromSig      *ui.Signal[string]
+	scopeSig     *ui.Signal[int]
+	whoSig       *ui.Signal[string]
+	moreSig      *ui.Signal[bool]
+	setupSig     *ui.Signal[bool]
+	stepSig      *ui.Signal[int]
+	suURLSig     *ui.Signal[string]
+	suUserSig    *ui.Signal[string]
+	suPassSig    *ui.Signal[string]
+	suDirSig     *ui.Signal[string]
+	suSecretSig  *ui.Signal[string]
+	pass2Sig     *ui.Signal[string]
+	suInsecure   *ui.Signal[bool]
+	suPlainSig   *ui.Signal[bool]
+	suPinSig     *ui.Signal[bool]
+	probeSig     *ui.Signal[*SyncProbe]
+	suBusySig    *ui.Signal[bool]
+	removedSig   *ui.Signal[[]DeviceInfo]
+	revokeSig    *ui.Signal[bool]
+	rmPassSig    *ui.Signal[string]
+	rmPass2Sig   *ui.Signal[string]
+	askingSig    *ui.Signal[bool]
+	askTitleSig  *ui.Signal[string]
+	askLabelSig  *ui.Signal[string]
+	askTextSig   *ui.Signal[string]
+	askPassSig   *ui.Signal[bool]
+}
+
+func (s *syncPage) ensure() *syncPage {
+	if s.dataVer == nil {
+		s.dataVer = ui.NewSignal[uint64](0)
+		s.busySig = ui.NewSignal(s.busy)
+		s.fromSig = ui.NewSignal(s.from)
+		s.scopeSig = ui.NewSignal(s.scope)
+		s.whoSig = ui.NewSignal(s.who)
+		s.moreSig = ui.NewSignal(s.more)
+		s.setupSig = ui.NewSignal(s.setup)
+		s.stepSig = ui.NewSignal(s.step)
+		s.suURLSig = ui.NewSignal(s.su.URL)
+		s.suUserSig = ui.NewSignal(s.su.Username)
+		s.suPassSig = ui.NewSignal(s.su.Password)
+		s.suDirSig = ui.NewSignal(s.su.Dir)
+		s.suSecretSig = ui.NewSignal(s.su.Passphrase)
+		s.pass2Sig = ui.NewSignal(s.pass2)
+		s.suInsecure = ui.NewSignal(s.su.AllowInsecure)
+		s.suPlainSig = ui.NewSignal(s.su.Plain)
+		s.suPinSig = ui.NewSignal(s.su.PinnedKey != "")
+		s.probeSig = ui.NewSignal(s.probe)
+		s.suBusySig = ui.NewSignal(s.suBusy)
+		s.removedSig = ui.NewSignalFunc(s.removed, nil)
+		s.revokeSig = ui.NewSignal(s.revoke)
+		s.rmPassSig = ui.NewSignal(s.rmPass)
+		s.rmPass2Sig = ui.NewSignal(s.rmPass2)
+		s.askingSig = ui.NewSignal(s.asking)
+		s.askTitleSig = ui.NewSignal(s.askTitle)
+		s.askLabelSig = ui.NewSignal(s.askLabel)
+		s.askTextSig = ui.NewSignal(s.askText)
+		s.askPassSig = ui.NewSignal(s.askPass)
+	}
+	return s
+}
+
+func (s *syncPage) setBusy(key string) {
+	s.ensure()
+	s.busy = key
+	s.busySig.Set(key)
 }
 
 // ask asks for a word in a dialog, a password when secret.
 func (m *mainUI) ask(title, label, value string, secret bool, do func(string)) {
-	s := &m.syncPg
+	s := m.syncPg.ensure()
 	s.asking, s.askTitle, s.askLabel, s.askText, s.askPass, s.askDo = true, title, label, value, secret, do
+	s.askTitleSig.Set(title)
+	s.askLabelSig.Set(label)
+	s.askTextSig.Set(value)
+	s.askPassSig.Set(secret)
+	s.askingSig.Set(true)
 }
 
-func (m *mainUI) askDialog(c *ui.Context) {
-	s := &m.syncPg
-	if !s.asking {
-		return
-	}
-	m.modal(c, "ask", &s.asking, func() {
-		ui.Column(c).Width(400).Gap(12).Children(func() {
-			ui.Text(c, s.askTitle).FontSize(15).FontWeight(650)
+func (m *mainUI) askDialog() {
+	s := m.syncPg.ensure()
+	m.modal("ask", s.askingSig, func() {
+		ui.Watch(s.askingSig.Get, func(open, _ bool) { s.asking = open })
+		ui.Column().Style(style.Width(400), style.Gap(12)).Children(func() {
+			ui.Text(s.askTitleSig).Style(style.FontSize(15), style.FontWeight(650))
 			submit := func() {
-				s.asking = false
+				val := s.askTextSig.Peek()
+				s.asking, s.askText = false, val
+				s.askingSig.Set(false)
 				if s.askDo != nil {
-					s.askDo(s.askText)
+					s.askDo(val)
 				}
 			}
-			m.field(c, s.askLabel, "", "", func() {
-				in := ui.TextInput(c.Key("in"), &s.askText).AutoFocus()
-				if s.askPass {
-					in.Password()
-				}
-				if in.Submitted() {
-					submit()
-				}
+			m.field(readStrFn(s.askLabelSig), "", "", func() {
+				in := ui.TextInput(s.askTextSig).Password(s.askPassSig).OnSubmit(submit)
+				in.Key("in")
+				in.AutoFocus()
 			})
-			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-				if m.button(c, "cancel", locales.CommonCancel(), nil, "").Clicked() {
+			ui.Row().Style(style.Gap(8), style.Justify(style.End)).Children(func() {
+				m.button("cancel", locales.CommonCancel, nil, "").OnClick(func() {
 					s.asking = false
-				}
-				if m.button(c, "ok", locales.CommonOk(), nil, "primary").Clicked() {
-					submit()
-				}
+					s.askingSig.Set(false)
+				})
+				m.button("ok", locales.CommonOk, nil, "primary").OnClick(submit)
 			})
 		})
 	})
@@ -126,13 +196,20 @@ func strength(p string) int {
 }
 
 func (m *mainUI) loadSync() {
-	s, a := &m.syncPg, m.a
-	key := fmt.Sprint(m.sy.Configured, m.sy.LastSync)
+	s, a := m.syncPg.ensure(), m.a
+	if a == nil {
+		return
+	}
+	sy := m.sy
+	if m.sySig != nil {
+		sy = m.sySig.Peek()
+	}
+	key := fmt.Sprint(sy.Configured, sy.LastSync)
 	if s.loadedFor == key {
 		return
 	}
 	s.loadedFor = key
-	win, configured := m.window(), m.sy.Configured
+	win, configured := m.window(), sy.Configured
 	go func() {
 		ctx := context.Background()
 		var devices []DeviceInfo
@@ -149,230 +226,333 @@ func (m *mainUI) loadSync() {
 			if err != nil {
 				s.backupsErr = err.Error()
 			}
+			s.dataVer.Update(incU64)
 		})
 	}()
 }
 
-func (m *mainUI) syncTab(c *ui.Context) {
-	s, p, a, sy, st := &m.syncPg, m.pal, m.a, m.sy, m.st
-	m.loadSync()
-	c.After(15 * time.Second)
-	if !sy.Configured && sy.RemovedBy != "" {
-		msg := locales.SyncRemovedBanner(sy.RemovedBy)
-		if sy.RemovedBy == "?" {
-			msg = locales.SyncRemovedBannerAnon()
-		}
-		m.banner(c, "warning", msg, nil)
-	}
-	if !sy.Configured {
-		ui.Row(c).Padding(18).Gap(16).Radius(tileRadius).Background(p.Card).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Size(44, 44).Radius(12).Background(p.AccentSoft).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Children(func() {
-				ui.Icon(c, icCloud).FontSize(20).TextColor(p.Accent)
-			})
-			ui.Column(c).Grow(1).Basis(0).Gap(4).Children(func() {
-				ui.Text(c, locales.SyncHeroTitle()).FontSize(16).FontWeight(650)
-				ui.Text(c, locales.SyncHeroDesc()).FontSize(12.5).TextColor(p.TextMuted).Wrap()
-				ui.Text(c, strings.Join([]string{locales.SyncPoint1(), locales.SyncPoint2(), locales.SyncPoint3()}, " · ")).FontSize(12).TextColor(p.Faint).Wrap()
-			})
-			if m.button(c, "setup", locales.SyncSetUp(), nil, "primary").Clicked() {
-				m.openSyncSetup()
-			}
+func (m *mainUI) syncTab() {
+	c := ui.Current()
+	s, a := m.syncPg.ensure(), m.a
+	c.Post(func() { m.loadSync() })
+	ui.Watch(func() string {
+		sy := m.syRead()
+		return fmt.Sprint(sy.Configured, sy.LastSync)
+	}, func(_, _ string) {
+		m.loadSync()
+	})
+	relTick := ui.NewSignal(0)
+	var stopTick func()
+	var armTick func()
+	armTick = func() {
+		stopTick = c.After(15*time.Second, func() {
+			relTick.Update(incInt)
+			armTick()
 		})
-	} else {
-		switch {
-		case sy.NeedPassphrase:
-			m.banner(c, "warning", locales.SyncKeyReplaced(), func() {
-				if m.button(c, "rejoin", locales.SyncEnterNewPass(), nil, "").Clicked() {
-					m.ask(locales.SyncEnterNewPass(), locales.SyncPassphrase(), "", true, func(v string) {
-						m.run(locales.CommonFailed(), func() error { return Sync{a}.Rejoin(context.Background(), v) }, func(err error) {
-							if err == nil {
-								m.notices = append(m.notices, Notice{Level: "success", Message: locales.SyncRejoined()})
-							}
+	}
+	armTick()
+	ui.OnCleanup(func() {
+		if stopTick != nil {
+			stopTick()
+		}
+	})
+
+	ui.Show(func() bool {
+		sy := m.syRead()
+		return !sy.Configured && sy.RemovedBy != ""
+	}, func() {
+		msgFn := func() string {
+			by := m.syRead().RemovedBy
+			if by == "?" {
+				return locales.SyncRemovedBannerAnon()
+			}
+			return locales.SyncRemovedBanner(by)
+		}
+		m.banner("warning", msgFn, nil)
+	})
+	ui.Show(func() bool { return !m.syRead().Configured }, func() {
+		ui.Row().Style(style.Padding(18), style.Gap(16), style.Radius(tileRadius), style.Background(m.cCard), style.Align(style.Center)).Children(func() {
+			ui.Box().Style(style.Width(44), style.Height(44), style.Radius(12), style.Background(m.cAccentSoft), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).Children(func() {
+				ui.Icon(icCloud).Style(style.FontSize(20), style.TextColor(style.Palette.Accent))
+			})
+			ui.Column().Style(style.Grow(1), style.Basis(0), style.Gap(4)).Children(func() {
+				ui.Text(locales.SyncHeroTitle).Style(style.FontSize(16), style.FontWeight(650))
+				ui.Text(locales.SyncHeroDesc).Style(style.FontSize(12.5), style.TextColor(style.Palette.TextMuted))
+				ui.Text(func() string {
+					return strings.Join([]string{locales.SyncPoint1(), locales.SyncPoint2(), locales.SyncPoint3()}, " · ")
+				}).Style(style.FontSize(12), style.TextColor(m.cFaint))
+			})
+			m.button("setup", locales.SyncSetUp, nil, "primary").OnClick(func() {
+				m.openSyncSetup()
+			})
+		})
+	}, func() {
+		errBannerKey := func() string {
+			sy := m.syRead()
+			switch {
+			case sy.NeedPassphrase:
+				return "passphrase"
+			case sy.LastError != "":
+				return "err:" + sy.LastError
+			}
+			return ""
+		}
+		ui.DynamicOn(errBannerKey, func(k string) {
+			switch {
+			case k == "passphrase":
+				m.banner("warning", locales.SyncKeyReplaced, func() {
+					m.button("rejoin", locales.SyncEnterNewPass, nil, "").OnClick(func() {
+						m.ask(locales.SyncEnterNewPass(), locales.SyncPassphrase(), "", true, func(v string) {
+							m.run(locales.CommonFailed(), func() error { return Sync{a}.Rejoin(context.Background(), v) }, func(err error) {
+								if err == nil {
+									m.notice(Notice{Level: "success", Message: locales.SyncRejoined()})
+								}
+							})
 						})
 					})
-				}
-			})
-		case sy.LastError != "":
-			m.banner(c, "danger", sy.LastError, nil)
-		}
-		icon := icCloudOff
-		if sy.Enabled {
-			icon = icCloud
-		}
-		m.card(c, "status", locales.SyncTitle(), icon, func() {
-			if m.button(c, "edit", locales.SyncEdit(), nil, "ghost").Clicked() {
-				m.openSyncSetup()
-			}
-			if s.busy == "now" || sy.Running {
-				ui.Spinner(c)
-			} else if m.button(c, "now", locales.SyncNow(), icRefreshCw, "primary").Clicked() {
-				s.busy = "now"
-				win := m.window()
-				go func() {
-					r, err := (Sync{a}).Now(context.Background())
-					win.Update(func() {
-						s.busy = ""
-						if err != nil {
-							m.notices = append(m.notices, Notice{Level: "error", Message: locales.SyncFailed(), Detail: err.Error()})
-							return
-						}
-						m.notices = append(m.notices, Notice{Level: "success", Message: locales.SyncDone(), Detail: locales.SyncReport(fmt.Sprint(len(r.Pushed)), fmt.Sprint(len(r.Pulled)), fmt.Sprint(len(r.Merged)))})
-						s.loadedFor = ""
-					})
-				}()
-			}
-		}, func() {
-			ui.Row(c).Gap(14).Children(func() {
-				stat := func(label, value string) {
-					ui.Column(c.Key(label)).Grow(1).Basis(0).Gap(3).Children(func() {
-						ui.Text(c, label).FontSize(12).TextColor(p.TextMuted)
-						ui.Text(c, value).FontWeight(620).SingleLine()
-					})
-				}
-				status := locales.SyncPaused()
-				switch {
-				case sy.Running:
-					status = locales.SyncRunning()
-				case sy.Enabled && sy.Pending:
-					status = locales.SyncPending()
-				case sy.Enabled:
-					status = locales.SyncUpToDate()
-				}
-				stat(locales.SyncStatus(), status)
-				last := locales.SyncNever()
-				if !sy.LastSync.IsZero() {
-					last = m.relTime(sy.LastSync)
-				}
-				stat(locales.SyncLast(), last)
-				next := "—"
-				if !sy.NextSync.IsZero() {
-					next = m.relTime(sy.NextSync)
-				}
-				stat(locales.SyncNext(), next)
-				n := sy.Devices
-				if len(s.devices) > 0 {
-					n = len(s.devices)
-				}
-				stat(locales.SyncDevices(), fmt.Sprint(n))
-			})
-			if r := sy.Report; r != nil {
-				ui.Text(c, locales.SyncReport(fmt.Sprint(len(r.Pushed)), fmt.Sprint(len(r.Pulled)), fmt.Sprint(len(r.Merged)))).FontSize(12).TextColor(p.TextMuted)
+				})
+			case strings.HasPrefix(k, "err:"):
+				m.banner("danger", strings.TrimPrefix(k, "err:"), nil)
 			}
 		})
-		if len(sy.Conflicts) > 0 {
-			m.section(c, "conflicts", locales.SyncConflicts(fmt.Sprint(len(sy.Conflicts))), func() {
-				for _, cf := range sy.Conflicts {
-					path := cf.Path
-					m.setting(c, path, m.pathLabel(path, sy.Labels[path]), locales.SyncConflictDesc(m.relTime(cf.LocalModified), cmp.Or(cf.RemoteName, cf.RemoteDevice), m.relTime(cf.RemoteModified)), func() {
-						for _, ch := range []struct{ key, label, variant string }{{"local", locales.SyncKeepLocal(), ""}, {"remote", locales.SyncKeepRemote(), ""}, {"both", locales.SyncKeepBoth(), "primary"}} {
-							if m.button(c, ch.key, ch.label, nil, ch.variant).Clicked() {
-								choice := ch.key
-								m.run(locales.CommonFailed(), func() error { return Sync{a}.Resolve(context.Background(), path, choice) }, nil)
+
+		m.card("status", locales.SyncTitle, icCloud, func() {
+			m.button("edit", locales.SyncEdit, nil, "ghost").OnClick(func() {
+				m.openSyncSetup()
+			})
+			ui.Show(func() bool { return s.busySig.Get() == "now" || m.syRead().Running }, func() {
+				ui.Spinner()
+			}, func() {
+				m.button("now", locales.SyncNow, icRefreshCw, "primary").OnClick(func() {
+					s.setBusy("now")
+					win := m.window()
+					go func() {
+						r, err := (Sync{a}).Now(context.Background())
+						win.Update(func() {
+							s.setBusy("")
+							if err != nil {
+								m.notice(Notice{Level: "error", Message: locales.SyncFailed(), Detail: err.Error()})
+								return
 							}
+							m.notice(Notice{Level: "success", Message: locales.SyncDone(), Detail: locales.SyncReport(fmt.Sprint(len(r.Pushed)), fmt.Sprint(len(r.Pulled)), fmt.Sprint(len(r.Merged)))})
+							s.loadedFor = ""
+							m.loadSync()
+						})
+					}()
+				})
+			})
+		}, func() {
+			ui.Row().Style(style.Gap(14)).Children(func() {
+				stat := func(label any, value func() string) {
+					ui.Column().Key(readStrFn(label)).Style(style.Grow(1), style.Basis(0), style.Gap(3)).Children(func() {
+						ui.Text(readStrFn(label)).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+						ui.Text(value).Style(style.FontWeight(620), style.SingleLine(true))
+					})
+				}
+				stat(locales.SyncStatus, func() string {
+					sy := m.syRead()
+					switch {
+					case sy.Running:
+						return locales.SyncRunning()
+					case sy.Enabled && sy.Pending:
+						return locales.SyncPending()
+					case sy.Enabled:
+						return locales.SyncUpToDate()
+					}
+					return locales.SyncPaused()
+				})
+				stat(locales.SyncLast, func() string {
+					_ = relTick.Get()
+					sy := m.syRead()
+					if sy.LastSync.IsZero() {
+						return locales.SyncNever()
+					}
+					return m.relTime(sy.LastSync)
+				})
+				stat(locales.SyncNext, func() string {
+					_ = relTick.Get()
+					sy := m.syRead()
+					if sy.NextSync.IsZero() {
+						return "—"
+					}
+					return m.relTime(sy.NextSync)
+				})
+				stat(locales.SyncDevices, func() string {
+					_ = s.dataVer.Get()
+					n := m.syRead().Devices
+					if len(s.devices) > 0 {
+						n = len(s.devices)
+					}
+					return fmt.Sprint(n)
+				})
+			})
+			ui.Show(func() bool { return m.syRead().Report != nil }, func() {
+				ui.Text(func() string {
+					r := m.syRead().Report
+					if r == nil {
+						return ""
+					}
+					return locales.SyncReport(fmt.Sprint(len(r.Pushed)), fmt.Sprint(len(r.Pulled)), fmt.Sprint(len(r.Merged)))
+				}).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+			})
+		})
+		ui.DynamicOn(func() string {
+			sy := m.syRead()
+			var paths []string
+			for _, cf := range sy.Conflicts {
+				paths = append(paths, cf.Path)
+			}
+			return strings.Join(paths, "\n")
+		}, func(k string) {
+			if k == "" {
+				return
+			}
+			sy := m.syRead()
+			m.section("conflicts", locales.SyncConflicts(fmt.Sprint(len(sy.Conflicts))), func() {
+				for _, cf := range sy.Conflicts {
+					cf := cf
+					path := cf.Path
+					descFn := func() string {
+						_ = relTick.Get()
+						return locales.SyncConflictDesc(m.relTime(cf.LocalModified), cmp.Or(cf.RemoteName, cf.RemoteDevice), m.relTime(cf.RemoteModified))
+					}
+					m.setting(path, m.pathLabel(path, sy.Labels[path]), descFn, func() {
+						for _, ch := range []struct {
+							key     string
+							label   func() string
+							variant string
+						}{{"local", locales.SyncKeepLocal, ""}, {"remote", locales.SyncKeepRemote, ""}, {"both", locales.SyncKeepBoth, "primary"}} {
+							choice := ch.key
+							m.button(ch.key, ch.label, nil, ch.variant).OnClick(func() {
+								m.run(locales.CommonFailed(), func() error { return Sync{a}.Resolve(context.Background(), path, choice) }, nil)
+							})
 						}
 					})
 				}
 			})
-		}
-		m.section(c, "options", locales.SyncOptions(), func() {
-			m.swRow(c, "enabled", locales.SyncEnabled(), locales.SyncEnabledDesc(), st.Sync.Enabled, "sync.enabled")
+		})
+		m.section("options", locales.SyncOptions, func() {
+			m.swRow("enabled", locales.SyncEnabled, locales.SyncEnabledDesc, func() bool { return m.settingsRead().Sync.Enabled }, "sync.enabled")
 			mins := []int{0, 15, 30, 60, 180, 720}
-			var labels []string
-			for _, n := range mins {
-				if n == 0 {
-					labels = append(labels, locales.SyncManual())
-				} else {
-					labels = append(labels, locales.SyncEveryMinutes(fmt.Sprint(n)))
+			intervalLabelsFn := func() []string {
+				var labels []string
+				for _, n := range mins {
+					if n == 0 {
+						labels = append(labels, locales.SyncManual())
+					} else {
+						labels = append(labels, locales.SyncEveryMinutes(fmt.Sprint(n)))
+					}
 				}
+				return labels
 			}
-			selRow(m, c, "interval", locales.SyncInterval(), "", st.Sync.IntervalMinutes, mins, labels, "sync.intervalMinutes", 150)
-			m.swRow(c, "onchange", locales.SyncOnChange(), locales.SyncOnChangeDesc(), st.Sync.OnChange, "sync.onChange")
-			desc := locales.SyncTailnetDesc()
-			if st.Tailscale.Mode == "off" || st.Tailscale.Mode == "" {
-				desc = locales.SyncTailnetOff()
+			selRow(m, "interval", locales.SyncInterval, "", func() int { return m.settingsRead().Sync.IntervalMinutes }, mins, intervalLabelsFn, "sync.intervalMinutes", 150)
+			m.swRow("onchange", locales.SyncOnChange, locales.SyncOnChangeDesc, func() bool { return m.settingsRead().Sync.OnChange }, "sync.onChange")
+			tailnetDescFn := func() string {
+				ts := m.settingsRead().Tailscale
+				if ts.Mode == "off" || ts.Mode == "" {
+					return locales.SyncTailnetOff()
+				}
+				return locales.SyncTailnetDesc()
 			}
-			m.swRow(c, "tailnet", locales.SyncTailnet(), desc, st.Sync.Tailnet, "sync.tailnet")
+			m.swRow("tailnet", locales.SyncTailnet, tailnetDescFn, func() bool { return m.settingsRead().Sync.Tailnet }, "sync.tailnet")
 			pols := []string{"ask", "newest", "local", "remote"}
-			labels = nil
-			for _, pl := range pols {
-				labels = append(labels, m.T("sync.policy."+pl))
+			polLabelsFn := func() []string {
+				var labels []string
+				for _, pl := range pols {
+					labels = append(labels, m.T("sync.policy."+pl))
+				}
+				return labels
 			}
-			selRow(m, c, "policy", locales.SyncPolicy(), locales.SyncPolicyDesc(), st.Sync.ConflictPolicy, pols, labels, "sync.conflictPolicy", 170)
-			desc = locales.SyncWhatDesc()
-			if slices.Contains(st.Sync.Categories, "tailscale") {
-				desc += " · " + locales.SyncTsNote()
+			selRow(m, "policy", locales.SyncPolicy, locales.SyncPolicyDesc, func() string { return m.settingsRead().Sync.ConflictPolicy }, pols, polLabelsFn, "sync.conflictPolicy", 170)
+			whatDescFn := func() string {
+				desc := locales.SyncWhatDesc()
+				if slices.Contains(m.settingsRead().Sync.Categories, "tailscale") {
+					desc += " · " + locales.SyncTsNote()
+				}
+				return desc
 			}
-			m.setting(c, "what", locales.SyncWhat(), desc, func() {
-				ui.Row(c).Gap(6).Wrap().Children(func() {
+			m.setting("what", locales.SyncWhat, whatDescFn, func() {
+				ui.Row().Style(style.Gap(6), style.Wrap(true)).Children(func() {
 					for _, cat := range []string{"profiles", "settings", "dns", "tailscale", "stats"} {
-						on := slices.Contains(st.Sync.Categories, cat)
-						if m.chip(c, cat, m.T("sync.cat."+cat), on).Clicked() {
-							next := slices.DeleteFunc(slices.Clone(st.Sync.Categories), func(x string) bool { return x == cat })
+						cat := cat
+						onFn := func() bool { return slices.Contains(m.settingsRead().Sync.Categories, cat) }
+						m.chip(cat, func() string { return m.T("sync.cat." + cat) }, onFn).OnClick(func() {
+							curCats := m.settingsRead().Sync.Categories
+							on := slices.Contains(curCats, cat)
+							next := slices.DeleteFunc(slices.Clone(curCats), func(x string) bool { return x == cat })
 							if !on {
 								next = append(next, cat)
 							}
 							m.set("sync.categories", next)
-						}
+						})
 					}
 				})
 			})
 		})
-		m.section(c, "security", locales.SyncSecurity(), func() {
-			if sy.Plain {
-				m.setting(c, "enc", locales.SyncEncryption(), locales.SyncEncryptionPlainDesc(), func() { m.badge(c, locales.SyncPlainBadge(), "warning") })
-			} else {
-				m.setting(c, "enc", locales.SyncEncryption(), locales.SyncEncryptionDesc(), func() {
-					ui.Box(c).Tooltip("key " + sy.KeyID).Children(func() { m.badge(c, "E2EE", "success") })
+		m.section("security", locales.SyncSecurity, func() {
+			ui.Show(func() bool { return m.syRead().Plain }, func() {
+				m.setting("enc", locales.SyncEncryption, locales.SyncEncryptionPlainDesc, func() { m.badge(locales.SyncPlainBadge, "warning") })
+			}, func() {
+				m.setting("enc", locales.SyncEncryption, locales.SyncEncryptionDesc, func() {
+					ui.Box().Tooltip(func() string { return "key " + m.syRead().KeyID }).Children(func() { m.badge("E2EE", "success") })
 				})
+			})
+			trMetaFn := func() (tr, tone, label string) {
+				st := m.settingsRead()
+				switch {
+				case st.Sync.AllowInsecure:
+					return locales.SyncTransportHttp(), "warning", "HTTP"
+				case st.Sync.PinnedKey != "":
+					return locales.SyncTransportPinned(), "success", "TLS · pinned"
+				}
+				return locales.SyncTransportTls(), "success", "TLS"
 			}
-			tr, tone, label := locales.SyncTransportTls(), "success", "TLS"
-			switch {
-			case st.Sync.AllowInsecure:
-				tr, tone, label = locales.SyncTransportHttp(), "warning", "HTTP"
-			case st.Sync.PinnedKey != "":
-				tr, label = locales.SyncTransportPinned(), "TLS · pinned"
-			}
-			m.setting(c, "transport", locales.SyncTransport(), tr, func() { m.stateBadge(c, "tr", label, tone) })
-			if !sy.Plain {
-				m.setting(c, "pass", locales.SyncChangePass(), locales.SyncChangePassDesc(), func() {
-					if m.button(c, "change", locales.CommonChange(), nil, "").Clicked() {
+			m.setting("transport", locales.SyncTransport, func() string { tr, _, _ := trMetaFn(); return tr }, func() {
+				m.stateBadge("tr", func() string { _, _, l := trMetaFn(); return l }, func() string { _, tn, _ := trMetaFn(); return tn })
+			})
+			ui.Show(func() bool { return !m.syRead().Plain }, func() {
+				m.setting("pass", locales.SyncChangePass, locales.SyncChangePassDesc, func() {
+					m.button("change", locales.CommonChange, nil, "").OnClick(func() {
 						m.ask(locales.SyncChangePass(), locales.SyncNewPass(), "", true, func(p1 string) {
 							if strength(p1) < 1 {
-								m.notices = append(m.notices, Notice{Level: "warning", Message: locales.SyncTooShort()})
+								m.notice(Notice{Level: "warning", Message: locales.SyncTooShort()})
 								return
 							}
 							m.ask(locales.SyncChangePass(), locales.SyncPassphrase2(), "", true, func(p2 string) {
 								if p1 != p2 {
-									m.notices = append(m.notices, Notice{Level: "warning", Message: locales.SyncMismatch()})
+									m.notice(Notice{Level: "warning", Message: locales.SyncMismatch()})
 									return
 								}
 								m.run(locales.CommonFailed(), func() error { return Sync{a}.ChangePassphrase(context.Background(), p1) }, func(err error) {
 									if err == nil {
-										m.notices = append(m.notices, Notice{Level: "success", Message: locales.SyncPassChanged()})
+										m.notice(Notice{Level: "success", Message: locales.SyncPassChanged()})
 									}
 								})
 							})
 						})
-					}
+					})
 				})
-			}
-			m.setting(c, "disconnect", locales.SyncDisconnect(), locales.SyncDisconnectDesc(), func() {
-				if m.button(c, "disconnect", locales.SyncDisconnect(), nil, "danger").Clicked() {
+			})
+			m.setting("disconnect", locales.SyncDisconnect, locales.SyncDisconnectDesc, func() {
+				m.button("disconnect", locales.SyncDisconnect, nil, "danger").OnClick(func() {
 					m.confirm(locales.SyncDisconnect(), locales.SyncDisconnectMsg(), locales.SyncDisconnect(), func() {
 						m.run(locales.CommonFailed(), func() error { return Sync{a}.Disable(context.Background(), true) }, nil)
 					})
-				}
+				})
 			})
 		})
-		if len(s.devices) > 0 {
-			m.deviceList(c)
-		}
-		m.activityList(c)
-	}
-	m.backupsSection(c)
-	m.syncSetupDialog(c)
-	m.removeDevicesDialog(c)
-	m.askDialog(c)
+		ui.Show(func() bool {
+			_ = s.dataVer.Get()
+			return len(s.devices) > 0
+		}, func() {
+			m.deviceList(relTick)
+		})
+		m.activityList(relTick)
+	})
+	m.backupsSection()
+	m.syncSetupDialog()
+	m.removeDevicesDialog()
+	m.askDialog()
 }
 
 // pathLabel names a path of the vault for people.
@@ -407,181 +587,236 @@ func (m *mainUI) listOf(names []string) string {
 	return shown
 }
 
-func (m *mainUI) deviceList(c *ui.Context) {
-	s, p, a := &m.syncPg, m.pal, m.a
-	var dups []DeviceInfo
-	for _, d := range s.devices {
-		if d.Duplicate {
-			dups = append(dups, d)
+func (m *mainUI) deviceList(relTick *ui.Signal[int]) {
+	s, a := m.syncPg.ensure(), m.a
+	dupsFn := func() []DeviceInfo {
+		_ = s.dataVer.Get()
+		var dups []DeviceInfo
+		for _, d := range s.devices {
+			if d.Duplicate {
+				dups = append(dups, d)
+			}
 		}
+		return dups
 	}
 	osName := map[string]string{"darwin": "macOS", "windows": "Windows", "linux": "Linux"}
-	ui.Column(c.Key("devices")).Gap(8).Children(func() {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, locales.SyncDeviceList()).FontSize(12).FontWeight(600).TextColor(p.TextMuted).Grow(1)
-			if len(dups) > 0 && m.button(c, "clean", locales.SyncCleanDuplicates(fmt.Sprint(len(dups))), icTrash2, "").Clicked() {
-				m.openRemove(dups)
-			}
+	ui.Column().Key("devices").Style(style.Gap(8)).Children(func() {
+		ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+			ui.Text(locales.SyncDeviceList).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(style.Palette.TextMuted), style.Grow(1))
+			ui.Show(func() bool { return len(dupsFn()) > 0 }, func() {
+				m.button("clean", func() string {
+					return locales.SyncCleanDuplicates(fmt.Sprint(len(dupsFn())))
+				}, icTrash2, "").OnClick(func() {
+					m.openRemove(ui.Untrack(dupsFn))
+				})
+			})
 		})
-		m.rows(c, "rows", func() {
-			for _, d := range s.devices {
-				icon := icLaptop
-				switch d.OS {
-				case "windows":
-					icon = icMonitor
-				case "linux":
-					icon = icServer
-				}
-				stale := !d.This && time.Since(d.LastSync) > 30*24*time.Hour
-				row := ui.Row(c.Key(d.ID)).Padding(10, 14).Gap(12).AlignItems(ui.Center)
-				if stale || d.Duplicate {
-					row.Opacity(0.6)
-				}
-				row.Children(func() {
-					ui.Icon(c, icon).FontSize(16).TextColor(p.TextMuted)
-					ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(2).Children(func() {
-						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, cmp.Or(d.Label, d.Name)).FontWeight(550).SingleLine()
-							if d.This {
-								m.badge(c, locales.SyncThisDevice(), "info")
-							}
-							if d.Duplicate {
-								ui.Box(c).Tooltip(locales.SyncDuplicateTip()).Children(func() { m.badge(c, locales.SyncDuplicate(), "warning") })
-							}
-							if d.Tailnet {
-								ui.Icon(c, icWaypoints).FontSize(12).TextColor(p.AccentFg).Tooltip(locales.SyncTailnetTip())
-							}
-						})
-						facts := []string{cmp.Or(osName[d.OS], d.OS)}
-						if d.Arch != "" {
-							facts = append(facts, d.Arch)
-						}
-						if d.Version != "" {
-							facts = append(facts, "v"+d.Version)
-						}
-						facts = append(facts, locales.SyncLastSeen(m.relTime(d.LastSync)))
-						line := strings.Join(facts, " · ")
-						if d.Label != "" && d.Label != d.Name {
-							line = d.Name + " · " + line
-						}
-						ui.Text(c, line).FontSize(12).TextColor(p.TextMuted).SingleLine()
-					})
-					dev := d
-					m.iconButton(c, "more", icMoreHorizontal, locales.SyncManage()).PopoverMenuButton(func(menu *ui.Menu) {
-						if menu.Item(locales.SyncRename()).Chosen() {
-							m.ask(locales.SyncRenameTitle(), locales.SyncRenameLabel(), cmp.Or(dev.Label, dev.Name), false, func(v string) {
-								label := strings.TrimSpace(v)
-								if label == dev.Name {
-									label = ""
+		m.rows("rows", func() {
+			ui.DynamicOn(s.dataVer.Get, func(_ uint64) {
+				for _, d := range s.devices {
+					d := d
+					icon := icLaptop
+					switch d.OS {
+					case "windows":
+						icon = icMonitor
+					case "linux":
+						icon = icServer
+					}
+					stale := !d.This && time.Since(d.LastSync) > 30*24*time.Hour
+					row := ui.Row().Key(d.ID).Style(
+						style.Padding(10, 14), style.Gap(12), style.Align(style.Center),
+						style.When(stale || d.Duplicate, style.Opacity(0.6)),
+					)
+					row.Children(func() {
+						ui.Icon(icon).Style(style.FontSize(16), style.TextColor(style.Palette.TextMuted))
+						ui.Column().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Gap(2)).Children(func() {
+							ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+								ui.Text(cmp.Or(d.Label, d.Name)).Style(style.FontWeight(550), style.SingleLine(true))
+								if d.This {
+									m.badge(locales.SyncThisDevice, "info")
 								}
-								m.run(locales.CommonFailed(), func() error { return Sync{a}.RenameDevice(context.Background(), dev.ID, label) }, func(error) { s.loadedFor = "" })
+								if d.Duplicate {
+									ui.Box().Tooltip(locales.SyncDuplicateTip).Children(func() { m.badge(locales.SyncDuplicate, "warning") })
+								}
+								if d.Tailnet {
+									ui.Icon(icWaypoints).Style(style.FontSize(12), style.TextColor(m.cAccentFg)).Tooltip(locales.SyncTailnetTip)
+								}
 							})
-						}
-						if !dev.This {
-							menu.Separator()
-							if menu.Item(locales.SyncRemove()).Chosen() {
-								m.openRemove([]DeviceInfo{dev})
+							ui.Text(func() string {
+								_ = relTick.Get()
+								facts := []string{cmp.Or(osName[d.OS], d.OS)}
+								if d.Arch != "" {
+									facts = append(facts, d.Arch)
+								}
+								if d.Version != "" {
+									facts = append(facts, "v"+d.Version)
+								}
+								facts = append(facts, locales.SyncLastSeen(m.relTime(d.LastSync)))
+								line := strings.Join(facts, " · ")
+								if d.Label != "" && d.Label != d.Name {
+									line = d.Name + " · " + line
+								}
+								return line
+							}).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
+						})
+						dev := d
+						m.iconButton("more", icMoreHorizontal, locales.SyncManage).PopoverMenuButton(func(menu *ui.Menu) {
+							menu.Item(locales.SyncRename()).OnClick(func() {
+								m.ask(locales.SyncRenameTitle(), locales.SyncRenameLabel(), cmp.Or(dev.Label, dev.Name), false, func(v string) {
+									label := strings.TrimSpace(v)
+									if label == dev.Name {
+										label = ""
+									}
+									m.run(locales.CommonFailed(), func() error { return Sync{a}.RenameDevice(context.Background(), dev.ID, label) }, func(error) {
+										s.loadedFor = ""
+										m.loadSync()
+									})
+								})
+							})
+							if !dev.This {
+								menu.Separator()
+								menu.Item(locales.SyncRemove()).OnClick(func() {
+									m.openRemove([]DeviceInfo{dev})
+								})
 							}
-						}
-					}, menuOptions(c))
-				})
-			}
-		})
-	})
-}
-
-func (m *mainUI) openRemove(devices []DeviceInfo) {
-	s := &m.syncPg
-	s.removed, s.revoke, s.rmPass, s.rmPass2 = devices, false, "", ""
-}
-
-// removeDevicesDialog takes devices out of sync, and with them, optionally,
-// the key they hold.
-func (m *mainUI) removeDevicesDialog(c *ui.Context) {
-	s, p, a := &m.syncPg, m.pal, m.a
-	open := len(s.removed) > 0
-	if !open {
-		return
-	}
-	ids := map[string]bool{}
-	for _, d := range s.removed {
-		ids[d.ID] = true
-	}
-	var behind []string
-	for _, d := range s.devices {
-		if !ids[d.ID] && !d.This && !d.HasKey {
-			behind = append(behind, cmp.Or(d.Label, d.Name))
-		}
-	}
-	ok := !s.revoke || (len(s.rmPass) >= 8 && s.rmPass == s.rmPass2)
-	title := locales.SyncRemoveTitleN(fmt.Sprint(len(s.removed)))
-	if len(s.removed) == 1 {
-		title = locales.SyncRemoveTitle(cmp.Or(s.removed[0].Label, s.removed[0].Name))
-	}
-	m.modal(c, "remove", &open, func() {
-		ui.Column(c).Width(420).Gap(12).Children(func() {
-			ui.Text(c, title).FontSize(15).FontWeight(650)
-			ui.Text(c, locales.SyncRemoveMsg()).FontSize(12.5).TextColor(p.TextMuted).Wrap()
-			if !m.sy.Plain {
-				ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-					ui.Column(c).Grow(1).Basis(0).Gap(2).Children(func() {
-						ui.Text(c, locales.SyncRevoke()).FontWeight(550)
-						ui.Text(c, locales.SyncRevokeDesc()).FontSize(12).TextColor(p.TextMuted).Wrap()
-					})
-					ui.Switch(c.Key("revoke"), &s.revoke)
-				})
-				m.collapse(c, "revoke", s.revoke, func() {
-					m.field(c, locales.SyncNewPass(), "", "", func() { ui.TextInput(c.Key("p1"), &s.rmPass).Password() })
-					errText := ""
-					switch {
-					case s.rmPass2 != "" && s.rmPass != s.rmPass2:
-						errText = locales.SyncMismatch()
-					case s.rmPass != "" && len(s.rmPass) < 8:
-						errText = locales.SyncTooShort()
-					}
-					m.field(c, locales.SyncPassphrase2(), "", errText, func() { ui.TextInput(c.Key("p2"), &s.rmPass2).Password() })
-					if len(behind) > 0 {
-						m.banner(c, "warning", locales.SyncRevokeBehind(strings.Join(behind, locales.SyncListSep())), nil)
-					}
-				})
-			}
-			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-				if m.button(c, "cancel", locales.CommonCancel(), nil, "").Clicked() {
-					s.removed = nil
-				}
-				if s.busy == "remove" {
-					ui.Spinner(c)
-				} else if m.button(c, "remove", locales.SyncRemove(), nil, "danger").Disabled(!ok).Clicked() {
-					var list []string
-					for id := range ids {
-						list = append(list, id)
-					}
-					revoke, pass := s.revoke, s.rmPass
-					s.busy = "remove"
-					m.run(locales.CommonFailed(), func() error { return Sync{a}.RemoveDevices(context.Background(), list, revoke, pass) }, func(err error) {
-						s.busy = ""
-						if err == nil {
-							msg := locales.SyncDevicesRemoved()
-							if revoke {
-								msg = locales.SyncRevoked()
-							}
-							m.notices = append(m.notices, Notice{Level: "success", Message: msg})
-							s.removed, s.loadedFor = nil, ""
-						}
+						}, menuOptions())
 					})
 				}
 			})
 		})
 	})
-	if !open {
-		s.removed = nil
-	}
+}
+
+func (m *mainUI) openRemove(devices []DeviceInfo) {
+	s := m.syncPg.ensure()
+	s.removed, s.revoke, s.rmPass, s.rmPass2 = devices, false, "", ""
+	s.removedSig.Set(devices)
+	s.revokeSig.Set(false)
+	s.rmPassSig.Set("")
+	s.rmPass2Sig.Set("")
+}
+
+// removeDevicesDialog takes devices out of sync, and with them, optionally,
+// the key they hold.
+func (m *mainUI) removeDevicesDialog() {
+	s, a := m.syncPg.ensure(), m.a
+	open := ui.NewSignal(ui.Untrack(func() bool { return len(s.removedSig.Get()) > 0 }))
+	ui.Watch(func() bool { return len(s.removedSig.Get()) > 0 }, setVal(open))
+	m.modal("remove", open, func() {
+		ui.Watch(open.Get, func(on, _ bool) {
+			if !on && len(s.removedSig.Peek()) > 0 {
+				s.removed = nil
+				s.removedSig.Set(nil)
+			}
+		})
+		removedFn := s.removedSig.Get
+		idsFn := func() map[string]bool {
+			ids := map[string]bool{}
+			for _, d := range removedFn() {
+				ids[d.ID] = true
+			}
+			return ids
+		}
+		behindFn := func() []string {
+			_ = s.dataVer.Get()
+			ids := idsFn()
+			var behind []string
+			for _, d := range s.devices {
+				if !ids[d.ID] && !d.This && !d.HasKey {
+					behind = append(behind, cmp.Or(d.Label, d.Name))
+				}
+			}
+			return behind
+		}
+		okFn := func() bool {
+			if !s.revokeSig.Get() {
+				return true
+			}
+			p1, p2 := s.rmPassSig.Get(), s.rmPass2Sig.Get()
+			return len(p1) >= 8 && p1 == p2
+		}
+		titleFn := func() string {
+			rem := removedFn()
+			if len(rem) == 1 {
+				return locales.SyncRemoveTitle(cmp.Or(rem[0].Label, rem[0].Name))
+			}
+			return locales.SyncRemoveTitleN(fmt.Sprint(len(rem)))
+		}
+		ui.Column().Style(style.Width(420), style.Gap(12)).Children(func() {
+			ui.Text(titleFn).Style(style.FontSize(15), style.FontWeight(650))
+			ui.Text(locales.SyncRemoveMsg).Style(style.FontSize(12.5), style.TextColor(style.Palette.TextMuted))
+			ui.Show(func() bool { return !m.syRead().Plain }, func() {
+				ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
+					ui.Column().Style(style.Grow(1), style.Basis(0), style.Gap(2)).Children(func() {
+						ui.Text(locales.SyncRevoke).Style(style.FontWeight(550))
+						ui.Text(locales.SyncRevokeDesc).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+					})
+					ui.Switch(s.revokeSig, "").Key("revoke").Label(locales.SyncRevoke)
+				})
+				m.collapse("revoke", s.revokeSig, func() {
+					m.field(locales.SyncNewPass, "", "", func() {
+						ui.TextInput(s.rmPassSig).Password(true).Key("p1")
+					})
+					errTextFn := func() string {
+						p1, p2 := s.rmPassSig.Get(), s.rmPass2Sig.Get()
+						switch {
+						case p2 != "" && p1 != p2:
+							return locales.SyncMismatch()
+						case p1 != "" && len(p1) < 8:
+							return locales.SyncTooShort()
+						}
+						return ""
+					}
+					m.field(locales.SyncPassphrase2, "", errTextFn, func() {
+						ui.TextInput(s.rmPass2Sig).Password(true).Key("p2")
+					})
+					ui.Show(func() bool { return len(behindFn()) > 0 }, func() {
+						m.banner("warning", func() string {
+							return locales.SyncRevokeBehind(strings.Join(behindFn(), locales.SyncListSep()))
+						}, nil)
+					})
+				})
+			})
+			ui.Row().Style(style.Gap(8), style.Justify(style.End)).Children(func() {
+				m.button("cancel", locales.CommonCancel, nil, "").OnClick(func() {
+					s.removed = nil
+					s.removedSig.Set(nil)
+				})
+				ui.Show(func() bool { return s.busySig.Get() == "remove" }, func() {
+					ui.Spinner()
+				}, func() {
+					m.button("remove", locales.SyncRemove, nil, "danger").Disabled(func() bool { return !okFn() }).OnClick(func() {
+						ids := ui.Untrack(idsFn)
+						var list []string
+						for id := range ids {
+							list = append(list, id)
+						}
+						revoke, pass := s.revokeSig.Peek(), s.rmPassSig.Peek()
+						s.setBusy("remove")
+						m.run(locales.CommonFailed(), func() error { return Sync{a}.RemoveDevices(context.Background(), list, revoke, pass) }, func(err error) {
+							s.setBusy("")
+							if err == nil {
+								msg := locales.SyncDevicesRemoved()
+								if revoke {
+									msg = locales.SyncRevoked()
+								}
+								m.notice(Notice{Level: "success", Message: msg})
+								s.removed, s.loadedFor = nil, ""
+								s.removedSig.Set(nil)
+								m.loadSync()
+							}
+						})
+					})
+				})
+			})
+		})
+	})
 }
 
 func meaningful(path string) bool { return !strings.HasPrefix(path, "usage/") }
 
-func (m *mainUI) activityList(c *ui.Context) {
-	s, p := &m.syncPg, m.pal
+func (m *mainUI) activityList(relTick *ui.Signal[int]) {
+	s := m.syncPg.ensure()
 	describe := func(a SyncActivity) string {
 		switch a.Kind {
 		case "join":
@@ -645,106 +880,150 @@ func (m *mainUI) activityList(c *ui.Context) {
 		}
 		return strings.Join(parts, locales.SyncListSep())
 	}
-	type row struct {
+	type actRow struct {
 		at       time.Time
 		who, txt string
 		err      bool
 	}
-	var rows []row
-	people := map[string]string{}
-	var order []string
-	if s.scope == 0 {
-		for _, a := range s.acts {
-			if _, ok := people[a.DeviceID]; !ok {
-				order = append(order, a.DeviceID)
-				people[a.DeviceID] = a.Device
-				if a.This {
-					people[a.DeviceID] = locales.SyncThisDevice()
-				}
-			}
-			if s.who != "" && a.DeviceID != s.who {
-				continue
-			}
-			if a.Kind == "sync" && !slices.ContainsFunc(a.Changes, func(ch cloudsync.Change) bool { return meaningful(ch.Path) }) {
-				continue
-			}
-			who := a.Device
-			if a.This {
-				who = locales.SyncThisDevice()
-			}
-			rows = append(rows, row{a.At, who, describe(a), false})
-		}
-	} else {
-		for _, e := range s.hist {
-			txt := summary(e)
-			if e.Error == "" && txt == "" {
-				continue
-			}
-			rows = append(rows, row{e.At, "", cmpOr(e.Error, txt), e.Error != ""})
-		}
+	type actData struct {
+		rows   []actRow
+		total  int
+		order  []string
+		people map[string]string
 	}
-	total := len(rows)
-	if !s.more && len(rows) > 8 {
-		rows = rows[:8]
-	}
-	ui.Column(c.Key("activity")).Gap(8).Children(func() {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, locales.SyncActivity()).FontSize(12).FontWeight(600).TextColor(p.TextMuted).Grow(1)
-			if s.scope == 0 && len(order) > 1 {
-				ids := append([]string{""}, order...)
-				labels := []string{locales.SyncEveryDevice()}
-				for _, id := range order {
-					labels = append(labels, people[id])
-				}
-				m.selectOf(c, s.who, ids, labels, 150, func(v string) { s.who, s.more = v, false })
-			}
-			if i := m.segmented(c, "scope", s.scope, locales.SyncActivityAll(), locales.SyncActivityHere()); i >= 0 {
-				s.scope, s.more = i, false
-			}
-		})
-		ui.Column(c).Padding(10, 14).Gap(6).Radius(tileRadius).Background(p.Card).Children(func() {
-			// The rows of the other scope slide in from its side.
-			m.switchPane(c, "rows", s.scope, 6, func() {
-				if len(rows) == 0 {
-					ui.Text(c, locales.SyncNoActivity()).FontSize(12.5).TextColor(p.Faint)
-				}
-				for i, r := range rows {
-					ui.Row(c.Key(i)).Gap(10).AlignItems(ui.Start).Transition(listRow).Children(func() {
-						ui.Text(c, m.relTime(r.at)).FontSize(12).TextColor(p.Faint).Width(90).Shrink(0).Tooltip(fmtDateTime(r.at))
-						if r.who != "" {
-							ui.Text(c, r.who).FontSize(12.5).FontWeight(550).Shrink(0)
-						}
-						t := ui.Text(c, r.txt).FontSize(12.5).Wrap().Grow(1).Basis(0)
-						if r.err {
-							t.TextColor(p.Danger)
-						}
-					})
-				}
-				if !s.more && total > 8 {
-					if m.button(c, "more", locales.SyncShowMore(fmt.Sprint(total-8)), nil, "ghost").Clicked() {
-						s.more = true
+	rowsMemo := ui.NewMemoFunc(func() actData {
+		_ = s.dataVer.Get()
+		scope := s.scopeSig.Get()
+		who := s.whoSig.Get()
+		more := s.moreSig.Get()
+		var rows []actRow
+		var order []string
+		people := map[string]string{}
+		if scope == 0 {
+			for _, a := range s.acts {
+				if _, ok := people[a.DeviceID]; !ok {
+					order = append(order, a.DeviceID)
+					people[a.DeviceID] = a.Device
+					if a.This {
+						people[a.DeviceID] = locales.SyncThisDevice()
 					}
 				}
+				if who != "" && a.DeviceID != who {
+					continue
+				}
+				if a.Kind == "sync" && !slices.ContainsFunc(a.Changes, func(ch cloudsync.Change) bool { return meaningful(ch.Path) }) {
+					continue
+				}
+				w := a.Device
+				if a.This {
+					w = locales.SyncThisDevice()
+				}
+				rows = append(rows, actRow{a.At, w, describe(a), false})
+			}
+		} else {
+			for _, e := range s.hist {
+				txt := summary(e)
+				if e.Error == "" && txt == "" {
+					continue
+				}
+				rows = append(rows, actRow{e.At, "", cmpOr(e.Error, txt), e.Error != ""})
+			}
+		}
+		total := len(rows)
+		if !more && len(rows) > 8 {
+			rows = rows[:8]
+		}
+		return actData{rows: rows, total: total, order: order, people: people}
+	}, nil)
+
+	ui.Column().Key("activity").Style(style.Gap(8)).Children(func() {
+		ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+			ui.Text(locales.SyncActivity).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(style.Palette.TextMuted), style.Grow(1))
+			ui.Show(func() bool {
+				d := rowsMemo.Get()
+				return s.scopeSig.Get() == 0 && len(d.order) > 1
+			}, func() {
+				idsFn := func() []string {
+					return append([]string{""}, rowsMemo.Get().order...)
+				}
+				lblsFn := func() []string {
+					d := rowsMemo.Get()
+					labels := []string{locales.SyncEveryDevice()}
+					for _, id := range d.order {
+						labels = append(labels, d.people[id])
+					}
+					return labels
+				}
+				m.selectOf(s.whoSig, idsFn, lblsFn, 150, func(v string) {
+					s.who, s.more = v, false
+					s.whoSig.Set(v)
+					s.moreSig.Set(false)
+				})
+			})
+			m.segmented("scope", s.scopeSig, func(i int) {
+				s.scope, s.more = i, false
+				s.scopeSig.Set(i)
+				s.moreSig.Set(false)
+			}, locales.SyncActivityAll, locales.SyncActivityHere)
+		})
+		ui.Column().Style(style.Padding(10, 14), style.Gap(6), style.Radius(tileRadius), style.Background(m.cCard)).Children(func() {
+			// The rows of the other scope slide in from its side.
+			m.switchPane("rows", s.scopeSig, 6, func() {
+				listKeyFn := func() string {
+					d := rowsMemo.Get()
+					return fmt.Sprintf("%d:%d:%d:%v:%s", s.scopeSig.Get(), len(d.rows), d.total, s.moreSig.Get(), s.whoSig.Get())
+				}
+				ui.DynamicOn(listKeyFn, func(_ string) {
+					d := rowsMemo.Peek()
+					rows, total := d.rows, d.total
+					if len(rows) == 0 {
+						ui.Text(locales.SyncNoActivity).Style(style.FontSize(12.5), style.TextColor(m.cFaint))
+					}
+					for i, r := range rows {
+						r := r
+						ui.Row().Key(i).Style(style.Gap(10), style.Align(style.Start), listRow).Children(func() {
+							ui.Text(func() string {
+								_ = relTick.Get()
+								return m.relTime(r.at)
+							}).Style(style.FontSize(12), style.TextColor(m.cFaint), style.Width(90), style.NoShrink(true)).Tooltip(fmtDateTime(r.at))
+							if r.who != "" {
+								ui.Text(r.who).Style(style.FontSize(12.5), style.FontWeight(550), style.NoShrink(true))
+							}
+							t := ui.Text(r.txt).Style(style.FontSize(12.5), style.Grow(1), style.Basis(0),
+								style.When(r.err, style.TextColor(style.Palette.Danger)),
+							)
+							_ = t
+						})
+					}
+					if !s.moreSig.Peek() && total > 8 {
+						m.button("more", locales.SyncShowMore(fmt.Sprint(total-8)), nil, "ghost").OnClick(func() {
+							s.more = true
+							s.moreSig.Set(true)
+						})
+					}
+				})
 			})
 		})
 	})
 }
 
-func (m *mainUI) backupsSection(c *ui.Context) {
-	s, p, a, st := &m.syncPg, m.pal, m.a, m.st
+func (m *mainUI) backupsSection() {
+	s, a := m.syncPg.ensure(), m.a
 	act := func(key, ok string, fn func() error) {
-		s.busy = key
+		s.setBusy(key)
 		m.run(locales.CommonFailed(), fn, func(err error) {
-			s.busy, s.loadedFor = "", ""
+			s.setBusy("")
+			s.loadedFor = ""
+			m.loadSync()
 			if err == nil && ok != "" {
-				m.notices = append(m.notices, Notice{Level: "success", Message: ok})
+				m.notice(Notice{Level: "success", Message: ok})
 			}
 		})
 	}
 	exportOne := func(b *cloudsync.BackupInfo) {
 		m.ask(locales.BackupExportTitle(), locales.BackupPassword(), "", true, func(pw string) {
 			if len(pw) < 8 {
-				m.notices = append(m.notices, Notice{Level: "warning", Message: locales.SyncTooShort()})
+				m.notice(Notice{Level: "warning", Message: locales.SyncTooShort()})
 				return
 			}
 			name, remote := "", false
@@ -757,106 +1036,128 @@ func (m *mainUI) backupsSection(c *ui.Context) {
 			})
 		})
 	}
-	var owners []string
-	for _, b := range s.backups {
-		if b.Device != "" && !slices.Contains(owners, b.Device) {
-			owners = append(owners, b.Device)
+	ownersFn := func() []string {
+		_ = s.dataVer.Get()
+		var owners []string
+		for _, b := range s.backups {
+			if b.Device != "" && !slices.Contains(owners, b.Device) {
+				owners = append(owners, b.Device)
+			}
 		}
+		slices.Sort(owners)
+		return owners
 	}
-	slices.Sort(owners)
-	ui.Column(c.Key("backups")).Gap(8).Children(func() {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-			ui.Text(c, locales.BackupTitle()).FontSize(12).FontWeight(600).TextColor(p.TextMuted).Grow(1)
-			if len(owners) > 1 {
-				m.selectOf(c, s.from, append([]string{""}, owners...), append([]string{locales.SyncEveryDevice()}, owners...), 150, func(v string) { s.from = v })
-			}
-			if s.busy == "local" {
-				ui.Spinner(c)
-			} else if m.button(c, "local", locales.BackupLocal(), icHardDrive, "").Clicked() {
-				act("local", locales.BackupCreated(), func() error { _, err := (Sync{a}).CreateBackup(context.Background(), false); return err })
-			}
-			if m.sy.Configured {
-				if s.busy == "remote" {
-					ui.Spinner(c)
-				} else if m.button(c, "remote", locales.BackupRemote(), icUpload, "").Clicked() {
-					act("remote", locales.BackupUploaded(), func() error { _, err := (Sync{a}).CreateBackup(context.Background(), true); return err })
-				}
-			}
-			if m.button(c, "export", locales.BackupExportNow(), icDownload, "").Clicked() {
+	ui.Column().Key("backups").Style(style.Gap(8)).Children(func() {
+		ui.Row().Style(style.Gap(8), style.Align(style.Center), style.Wrap(true)).Children(func() {
+			ui.Text(locales.BackupTitle).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(style.Palette.TextMuted), style.Grow(1))
+			ui.Show(func() bool { return len(ownersFn()) > 1 }, func() {
+				m.selectOf(s.fromSig, func() []string { return append([]string{""}, ownersFn()...) }, func() []string { return append([]string{locales.SyncEveryDevice()}, ownersFn()...) }, 150, func(v string) {
+					s.from = v
+					s.fromSig.Set(v)
+				})
+			})
+			ui.Show(func() bool { return s.busySig.Get() == "local" }, func() {
+				ui.Spinner()
+			}, func() {
+				m.button("local", locales.BackupLocal, icHardDrive, "").OnClick(func() {
+					act("local", locales.BackupCreated(), func() error { _, err := (Sync{a}).CreateBackup(context.Background(), false); return err })
+				})
+			})
+			ui.Show(func() bool { return m.syRead().Configured }, func() {
+				ui.Show(func() bool { return s.busySig.Get() == "remote" }, func() {
+					ui.Spinner()
+				}, func() {
+					m.button("remote", locales.BackupRemote, icUpload, "").OnClick(func() {
+						act("remote", locales.BackupUploaded(), func() error { _, err := (Sync{a}).CreateBackup(context.Background(), true); return err })
+					})
+				})
+			})
+			m.button("export", locales.BackupExportNow, icDownload, "").OnClick(func() {
 				exportOne(nil)
-			}
-			if m.button(c, "import", locales.BackupImport(), icFileUp, "").Clicked() {
+			})
+			m.button("import", locales.BackupImport, icFileUp, "").OnClick(func() {
 				m.ask(locales.BackupImportTitle(), locales.BackupPassword(), "", true, func(pw string) {
 					act("import", locales.BackupRestored(), func() error { return Sync{a}.ImportBackup(context.Background(), pw) })
 				})
-			}
+			})
 		})
-		m.rows(c, "list", func() {
-			shown := 0
-			for i := range s.backups {
-				b := s.backups[i]
-				if s.from != "" && b.Device != s.from {
-					continue
-				}
-				shown++
-				ui.Row(c.Key(fmt.Sprint(b.Remote, b.Name))).Padding(10, 14).Gap(10).AlignItems(ui.Center).Children(func() {
-					icon := icHardDrive
-					if b.Remote {
-						icon = icCloud
+		m.rows("list", func() {
+			listKey := func() string {
+				return fmt.Sprintf("%d:%s", s.dataVer.Get(), s.fromSig.Get())
+			}
+			ui.DynamicOn(listKey, func(_ string) {
+				shown := 0
+				from := s.fromSig.Peek()
+				for i := range s.backups {
+					b := s.backups[i]
+					if from != "" && b.Device != from {
+						continue
 					}
-					ui.Icon(c, icon).FontSize(16).TextColor(p.TextMuted)
-					ui.Column(c).Grow(1).Basis(0).Gap(2).Children(func() {
-						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, fmtDateTime(b.Created)).FontWeight(550)
-							if b.Remote {
-								m.badge(c, "WebDAV", "info")
-							} else {
-								m.badge(c, locales.BackupDevice(), "")
-							}
+					shown++
+					ui.Row().Key(fmt.Sprint(b.Remote, b.Name)).Style(style.Padding(10, 14), style.Gap(10), style.Align(style.Center)).Children(func() {
+						icon := icHardDrive
+						if b.Remote {
+							icon = icCloud
+						}
+						ui.Icon(icon).Style(style.FontSize(16), style.TextColor(style.Palette.TextMuted))
+						ui.Column().Style(style.Grow(1), style.Basis(0), style.Gap(2)).Children(func() {
+							ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+								ui.Text(fmtDateTime(b.Created)).Style(style.FontWeight(550))
+								if b.Remote {
+									m.badge("WebDAV", "info")
+								} else {
+									m.badge(locales.BackupDevice, "")
+								}
+							})
+							ui.Text(b.Device+" · "+fmtBytes(b.Size)).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
 						})
-						ui.Text(c, b.Device+" · "+fmtBytes(b.Size)).FontSize(12).TextColor(p.TextMuted)
+						m.button("restore", locales.BackupRestore, icRotateCcw, "").OnClick(func() {
+							m.confirm(locales.BackupRestoreTitle(), locales.BackupRestoreMsg(), locales.BackupRestore(), func() {
+								act("restore", locales.BackupRestored(), func() error { return Sync{a}.RestoreBackup(context.Background(), b.Name, b.Remote) })
+							})
+						})
+						m.iconButton("export", icDownload, locales.BackupExport).OnClick(func() {
+							exportOne(&b)
+						})
+						m.iconButton("delete", icTrash2, locales.CommonDelete).OnClick(func() {
+							m.confirm(locales.BackupDeleteTitle(), fmtDateTime(b.Created), locales.CommonDelete(), func() {
+								act("delete", "", func() error { return Sync{a}.DeleteBackup(context.Background(), b.Name, b.Remote) })
+							})
+						})
 					})
-					if m.button(c, "restore", locales.BackupRestore(), icRotateCcw, "").Clicked() {
-						m.confirm(locales.BackupRestoreTitle(), locales.BackupRestoreMsg(), locales.BackupRestore(), func() {
-							act("restore", locales.BackupRestored(), func() error { return Sync{a}.RestoreBackup(context.Background(), b.Name, b.Remote) })
-						})
-					}
-					if m.iconButton(c, "export", icDownload, locales.BackupExport()).Clicked() {
-						exportOne(&b)
-					}
-					if m.iconButton(c, "delete", icTrash2, locales.CommonDelete()).Clicked() {
-						m.confirm(locales.BackupDeleteTitle(), fmtDateTime(b.Created), locales.CommonDelete(), func() {
-							act("delete", "", func() error { return Sync{a}.DeleteBackup(context.Background(), b.Name, b.Remote) })
-						})
-					}
-				})
-			}
-			if shown == 0 {
-				ui.Row(c.Key("none")).Padding(16).Justify(ui.Center).Children(func() {
-					ui.Text(c, locales.BackupEmpty()).FontSize(12.5).TextColor(p.TextMuted)
-				})
-			}
-			if s.backupsErr != "" {
-				ui.Row(c.Key("err")).Padding(10, 14).Children(func() { ui.Text(c, s.backupsErr).FontSize(12).TextColor(p.Danger).Wrap() })
-			}
+				}
+				if shown == 0 {
+					ui.Row().Key("none").Style(style.Padding(16), style.Justify(style.Center)).Children(func() {
+						ui.Text(locales.BackupEmpty).Style(style.FontSize(12.5), style.TextColor(style.Palette.TextMuted))
+					})
+				}
+				if s.backupsErr != "" {
+					ui.Row().Key("err").Style(style.Padding(10, 14)).Children(func() {
+						ui.Text(s.backupsErr).Style(style.FontSize(12), style.TextColor(style.Palette.Danger))
+					})
+				}
+			})
 		})
 	})
-	m.section(c, "auto", locales.BackupAuto(), func() {
+	m.section("auto", locales.BackupAuto, func() {
 		hours := []int{0, 6, 12, 24, 72, 168}
-		var labels []string
-		for _, h := range hours {
-			switch {
-			case h == 0:
-				labels = append(labels, locales.CommonOff())
-			case h < 24:
-				labels = append(labels, locales.BackupEveryHours(fmt.Sprint(h)))
-			default:
-				labels = append(labels, locales.BackupEveryDays(fmt.Sprint(h/24)))
+		hourLabelsFn := func() []string {
+			var labels []string
+			for _, h := range hours {
+				switch {
+				case h == 0:
+					labels = append(labels, locales.CommonOff())
+				case h < 24:
+					labels = append(labels, locales.BackupEveryHours(fmt.Sprint(h)))
+				default:
+					labels = append(labels, locales.BackupEveryDays(fmt.Sprint(h/24)))
+				}
 			}
+			return labels
 		}
-		selRow(m, c, "interval", locales.BackupInterval(), locales.BackupIntervalDesc(), st.Backup.AutoIntervalHours, hours, labels, "backup.autoIntervalHours", 150)
-		m.setting(c, "keep", locales.BackupKeep(), "", func() {
-			m.numberIn(c, "keep", st.Backup.Keep, 1, 100, 80, func(n int) { m.set("backup.keep", n) })
+		selRow(m, "interval", locales.BackupInterval, locales.BackupIntervalDesc, func() int { return m.settingsRead().Backup.AutoIntervalHours }, hours, hourLabelsFn, "backup.autoIntervalHours", 150)
+		m.setting("keep", locales.BackupKeep, "", func() {
+			m.numberIn("keep", func() int { return m.settingsRead().Backup.Keep }, 1, 100, 80, func(n int) { m.set("backup.keep", n) })
 		})
 	})
 }
@@ -868,241 +1169,356 @@ var syncPresets = []struct{ name, url string }{
 }
 
 func (m *mainUI) openSyncSetup() {
-	s, st := &m.syncPg, m.st.Sync
+	s := m.syncPg.ensure()
+	st := m.st.Sync
+	if m.stSig != nil {
+		st = m.stSig.Peek().Sync
+	}
 	s.setup, s.step, s.probe, s.pass2, s.suBusy = true, 1, nil, "", false
 	s.su = SyncSetup{URL: st.URL, Username: st.Username, Dir: st.Dir, AllowInsecure: st.AllowInsecure, PinnedKey: st.PinnedKey}
+	s.stepSig.Set(1)
+	s.probeSig.Set(nil)
+	s.pass2Sig.Set("")
+	s.suBusySig.Set(false)
+	s.suURLSig.Set(s.su.URL)
+	s.suUserSig.Set(s.su.Username)
+	s.suPassSig.Set("")
+	s.suDirSig.Set(s.su.Dir)
+	s.suSecretSig.Set("")
+	s.suInsecure.Set(s.su.AllowInsecure)
+	s.suPlainSig.Set(false)
+	s.suPinSig.Set(false)
+	s.setupSig.Set(true)
 }
 
-func (m *mainUI) syncSetupDialog(c *ui.Context) {
-	s, p, a := &m.syncPg, m.pal, m.a
-	if !s.setup {
-		return
-	}
-	su := &s.su
-	pr := s.probe
-	untrusted := pr != nil && pr.Fingerprint != "" && !pr.Trusted
-	canNext := pr != nil && pr.Reachable && (!untrusted || su.PinnedKey == pr.Fingerprint)
-	newVault := pr == nil || !pr.HasVault
-	unencrypted := su.Plain
-	if !newVault {
-		unencrypted = pr.Plain
-	}
-	st := strength(su.Passphrase)
-	canFinish := unencrypted || (newVault && st >= 1 && su.Passphrase == s.pass2) || (!newVault && len(su.Passphrase) >= 8)
-	changed := func() { s.probe = nil }
-	m.modal(c, "sync-setup", &s.setup, func() {
-		ui.Column(c).Width(600).MaxHeight(660).Gap(14).Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Icon(c, icCloud).FontSize(18).TextColor(p.AccentFg)
-				ui.Text(c, locales.SyncSetupTitle()).FontSize(15).FontWeight(650)
-			})
-			step2 := locales.SyncStepPassphrase()
-			if newVault || unencrypted {
-				step2 = locales.SyncStepEncrypt()
+func (m *mainUI) syncSetupDialog() {
+	c := ui.Current()
+	s, a := m.syncPg.ensure(), m.a
+	m.modal("sync-setup", s.setupSig, func() {
+		ui.Watch(s.setupSig.Get, func(open, _ bool) { s.setup = open })
+		untrustedFn := func() bool {
+			pr := s.probeSig.Get()
+			return pr != nil && pr.Fingerprint != "" && !pr.Trusted
+		}
+		canNextFn := func() bool {
+			pr := s.probeSig.Get()
+			return pr != nil && pr.Reachable && (!untrustedFn() || s.suPinSig.Get())
+		}
+		newVaultFn := func() bool {
+			pr := s.probeSig.Get()
+			return pr == nil || !pr.HasVault
+		}
+		unencryptedFn := func() bool {
+			pr := s.probeSig.Get()
+			if pr != nil && pr.HasVault {
+				return pr.Plain
 			}
-			ui.Row(c).Gap(10).Children(func() {
-				for i, label := range []string{"1 · " + locales.SyncStepServer(), "2 · " + step2} {
-					t := ui.Text(c.Key(i), label).FontSize(12.5)
-					col := p.TextMuted
-					if s.step == i+1 {
-						t.FontWeight(650)
-						col = p.AccentFg
+			return s.suPlainSig.Get()
+		}
+		canFinishFn := func() bool {
+			if unencryptedFn() {
+				return true
+			}
+			pass := s.suSecretSig.Get()
+			if newVaultFn() {
+				return strength(pass) >= 1 && pass == s.pass2Sig.Get()
+			}
+			return len(pass) >= 8
+		}
+		changed := func() {
+			s.probe = nil
+			s.probeSig.Set(nil)
+			s.suPinSig.Set(false)
+		}
+		curSetup := func() SyncSetup {
+			su := SyncSetup{
+				URL:           s.suURLSig.Peek(),
+				Username:      s.suUserSig.Peek(),
+				Password:      s.suPassSig.Peek(),
+				Dir:           s.suDirSig.Peek(),
+				AllowInsecure: s.suInsecure.Peek(),
+				Passphrase:    s.suSecretSig.Peek(),
+				Plain:         ui.Untrack(unencryptedFn),
+			}
+			if pr := s.probeSig.Peek(); pr != nil && s.suPinSig.Peek() {
+				su.PinnedKey = pr.Fingerprint
+			}
+			return su
+		}
+
+		ui.Column().Style(style.Width(600), style.MaxHeight(660), style.Gap(14)).Children(func() {
+			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+				ui.Icon(icCloud).Style(style.FontSize(18), style.TextColor(m.cAccentFg))
+				ui.Text(locales.SyncSetupTitle).Style(style.FontSize(15), style.FontWeight(650))
+			})
+			ui.Row().Style(style.Gap(10)).Children(func() {
+				step1Lbl := "1 · " + locales.SyncStepServer()
+				step2LblFn := func() string {
+					if newVaultFn() || unencryptedFn() {
+						return "2 · " + locales.SyncStepEncrypt()
 					}
-					t.TextColor(t.AnimateColor("fg", col, ui.Animation{Duration: 200 * time.Millisecond}))
+					return "2 · " + locales.SyncStepPassphrase()
+				}
+				for i, lblFn := range []func() string{func() string { return step1Lbl }, step2LblFn} {
+					idx := i
+					onFn := func() bool { return s.stepSig.Get() == idx+1 }
+					colAnim := ui.AnimateColorTo(func() style.Color {
+						p := m.palette()
+						if onFn() {
+							return p.AccentFg
+						}
+						return p.TextMuted
+					}, ui.Animation{Duration: 200 * time.Millisecond})
+					ui.Text(lblFn).Key(i).Style(
+						style.FontSize(12.5),
+						style.FontWeight(func() style.Weight {
+							if onFn() {
+								return 650
+							}
+							return 400
+						}),
+						style.TextColor(colAnim.Get),
+					)
 				}
 			})
 			// The steps slide the way the wizard goes.
-			dir := float32(1)
-			if s.step == 1 {
-				dir = -1
-			}
-			if c.Direction() == ui.RightToLeft {
-				dir = -dir
-			}
-			gutter(ui.Scroll(c).Grow(1).ChildExit(ui.Motion{X: -16 * dir}), 14).Children(func() {
-				ui.Column(c.Key(s.step)).Gap(12).Transition(ui.ElementTransition{
-					Enter: &ui.Motion{X: 16 * dir}, Exit: &ui.Motion{X: -16 * dir},
-					Colors: true, Duration: 240 * time.Millisecond, Ease: easeStd,
-				}).Children(func() {
-					if s.step == 1 {
-						m.field(c, locales.SyncUrl(), locales.SyncUrlHint(), "", func() {
-							if ui.TextInput(c.Key("url"), &su.URL).Placeholder("https://dav.example.com/dav/").Font("ui-monospace").Changed() {
-								changed()
-							}
-						})
-						ui.Row(c).Gap(6).Wrap().Children(func() {
-							for _, ps := range syncPresets {
-								if m.chip(c, ps.name, ps.name, false).Clicked() {
-									su.URL = ps.url
-									changed()
-								}
-							}
-						})
-						ui.Row(c).Gap(12).Children(func() {
-							m.rowField(c, locales.SyncUsername(), "", "", func() {
-								if ui.TextInput(c.Key("user"), &su.Username).Changed() {
-									changed()
-								}
-							})
-							hint := locales.SyncPasswordHint()
-							if m.st.Sync.URL != "" {
-								hint = locales.SyncPasswordKeep()
-							}
-							m.rowField(c, locales.SyncPassword(), hint, "", func() {
-								if ui.TextInput(c.Key("pass"), &su.Password).Password().Changed() {
-									changed()
-								}
-							})
-						})
-						m.field(c, locales.SyncFolder(), locales.SyncFolderHint(), "", func() {
-							if ui.TextInput(c.Key("dir"), &su.Dir).Changed() {
-								changed()
-							}
-						})
-						if strings.HasPrefix(strings.TrimSpace(su.URL), "http://") {
-							m.banner(c, "warning", locales.SyncHttpWarn(), func() {
-								if ui.Switch(c.Key("insecure"), &su.AllowInsecure).Changed() {
-									changed()
-								}
-							})
-						}
-						if pr != nil {
-							tone, text := "danger", pr.Error
-							if pr.Reachable {
-								tone, text = "info", locales.SyncNoVault()
-								if pr.HasVault {
-									text = locales.SyncFoundVault()
-									if pr.Plain {
-										text = locales.SyncFoundPlain()
-									}
-								}
-							}
-							if pr.Fingerprint != "" {
-								text += "\nSHA-256 " + pr.Fingerprint
-							}
-							m.banner(c, tone, text, nil)
-						}
-						if untrusted {
-							m.banner(c, "warning", locales.SyncUntrusted(), func() {
-								on := su.PinnedKey == pr.Fingerprint
-								if ui.Switch(c.Key("pin"), &on).Changed() {
-									su.PinnedKey = ""
-									if on {
-										su.PinnedKey = pr.Fingerprint
-									}
-								}
-							})
-						}
-						return
+			gutter(ui.ScrollView().Style(style.Grow(1)), 14).Children(func() {
+				ui.DynamicOn(s.stepSig.Get, func(step int) {
+					dir := float32(1)
+					if step == 1 {
+						dir = -1
 					}
-					if newVault {
-						mode := 0
-						if su.Plain {
-							mode = 1
-						}
-						if m.segmentedOf(c, "mode", &mode, true, locales.SyncEncrypt(), locales.SyncPlain()) {
-							su.Plain = mode == 1
-						}
-						if su.Plain {
-							m.banner(c, "warning", locales.SyncPlainWarn(), nil)
-						}
-					} else if unencrypted {
-						m.banner(c, "info", locales.SyncJoinPlainHint(), nil)
+					if c.Direction() == ui.RightToLeft {
+						dir = -dir
 					}
-					// The passphrase folds away as the vault goes plain, and back.
-					m.collapse(c, "sync-secret", !unencrypted, func() {
-						hint := locales.SyncExistingPassHint()
-						if newVault {
-							hint = locales.SyncNewPassHint()
-						}
-						m.banner(c, "info", hint, nil)
-						m.field(c, locales.SyncPassphrase(), "", "", func() { ui.TextInput(c.Key("pp"), &su.Passphrase).Password().AutoFocus() })
-						if newVault {
-							ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-								cols := []ui.Color{p.Danger, p.Danger, p.Warning, p.Success, p.Success}
-								for i := range 4 {
-									bar := ui.Box(c.Key(i)).Height(4).Grow(1).Radius(2).Background(p.Surface3).Transition(ui.ElementTransition{Colors: true, Duration: 240 * time.Millisecond})
-									if i < st {
-										bar.Background(cols[st])
-									}
-								}
-								ui.Text(c, m.T(fmt.Sprintf("sync.strength.%d", st))).FontSize(11.5).TextColor(p.TextMuted).PaddingStart(6).ContentTransition(ui.ContentTransition{})
+					ui.Column().Key(step).Style(
+						style.Gap(12),
+						style.Enter(style.X(16*dir), style.Opacity(0)),
+						style.Exit(style.X(-16*dir), style.Opacity(0)),
+						ui.Animate(&ui.Transition{Position: true, Size: true, Colors: true, Shadow: true, Pose: true, Opacity: true, Animation: ui.Animation{Duration: 240 * time.Millisecond, Ease: easeStd}}),
+					).Children(func() {
+						if step == 1 {
+							m.field(locales.SyncUrl, locales.SyncUrlHint, "", func() {
+								ui.TextInput(s.suURLSig).Placeholder("https://dav.example.com/dav/").Key("url").Style(style.Font("ui-monospace")).OnChange(changed)
 							})
-							errText := ""
-							if s.pass2 != "" && su.Passphrase != s.pass2 {
-								errText = locales.SyncMismatch()
-							}
-							m.field(c, locales.SyncPassphrase2(), "", errText, func() { ui.TextInput(c.Key("pp2"), &s.pass2).Password() })
-							ui.Text(c, locales.SyncNoRecovery()).FontSize(12).TextColor(p.TextMuted).Wrap()
+							ui.Row().Style(style.Gap(6), style.Wrap(true)).Children(func() {
+								for _, ps := range syncPresets {
+									ps := ps
+									m.chip(ps.name, ps.name, false).OnClick(func() {
+										s.suURLSig.Set(ps.url)
+										changed()
+									})
+								}
+							})
+							ui.Row().Style(style.Gap(12)).Children(func() {
+								m.rowField(locales.SyncUsername, "", "", func() {
+									ui.TextInput(s.suUserSig).Key("user").OnChange(changed)
+								})
+								passHintFn := func() string {
+									if m.settingsRead().Sync.URL != "" {
+										return locales.SyncPasswordKeep()
+									}
+									return locales.SyncPasswordHint()
+								}
+								m.rowField(locales.SyncPassword, passHintFn, "", func() {
+									ui.TextInput(s.suPassSig).Password(true).Key("pass").OnChange(changed)
+								})
+							})
+							m.field(locales.SyncFolder, locales.SyncFolderHint, "", func() {
+								ui.TextInput(s.suDirSig).Key("dir").OnChange(changed)
+							})
+							ui.Show(func() bool { return strings.HasPrefix(strings.TrimSpace(s.suURLSig.Get()), "http://") }, func() {
+								m.banner("warning", locales.SyncHttpWarn, func() {
+									ui.Switch(s.suInsecure, "").Key("insecure").Label(locales.SyncHttpWarn).OnChange(changed)
+								})
+							})
+							ui.Show(func() bool { return s.probeSig.Get() != nil }, func() {
+								bannerFn := func() (tone, text string) {
+									pr := s.probeSig.Get()
+									if pr == nil {
+										return "info", ""
+									}
+									tone, text = "danger", pr.Error
+									if pr.Reachable {
+										tone, text = "info", locales.SyncNoVault()
+										if pr.HasVault {
+											text = locales.SyncFoundVault()
+											if pr.Plain {
+												text = locales.SyncFoundPlain()
+											}
+										}
+									}
+									if pr.Fingerprint != "" {
+										text += "\nSHA-256 " + pr.Fingerprint
+									}
+									return
+								}
+								ui.DynamicOn(func() string { _, t := bannerFn(); return t }, func(_ string) {
+									tn, tx := bannerFn()
+									m.banner(tn, tx, nil)
+								})
+							})
+							ui.Show(untrustedFn, func() {
+								m.banner("warning", locales.SyncUntrusted, func() {
+									ui.Switch(s.suPinSig, "").Key("pin").Label(locales.SyncUntrusted)
+								})
+							})
+							return
 						}
+
+						ui.Show(newVaultFn, func() {
+							m.segmentedFill("mode", func() int {
+								if s.suPlainSig.Get() {
+									return 1
+								}
+								return 0
+							}, func(i int) {
+								s.suPlainSig.Set(i == 1)
+							}, locales.SyncEncrypt, locales.SyncPlain)
+							ui.Show(s.suPlainSig, func() {
+								m.banner("warning", locales.SyncPlainWarn, nil)
+							})
+						}, func() {
+							ui.Show(unencryptedFn, func() {
+								m.banner("info", locales.SyncJoinPlainHint, nil)
+							})
+						})
+						// The passphrase folds away as the vault goes plain, and back.
+						m.collapse("sync-secret", func() bool { return !unencryptedFn() }, func() {
+							hintFn := func() string {
+								if newVaultFn() {
+									return locales.SyncNewPassHint()
+								}
+								return locales.SyncExistingPassHint()
+							}
+							m.banner("info", hintFn, nil)
+							m.field(locales.SyncPassphrase, "", "", func() {
+								ui.TextInput(s.suSecretSig).Password(true).Key("pp").AutoFocus()
+							})
+							ui.Show(newVaultFn, func() {
+								stFn := func() int { return strength(s.suSecretSig.Get()) }
+								ui.Row().Style(style.Gap(4), style.Align(style.Center)).Children(func() {
+									for i := range 4 {
+										idx := i
+										barBg := ui.AnimateColorTo(func() style.Color {
+											p := m.palette()
+											cols := []style.Color{p.Danger, p.Danger, p.Warning, p.Success, p.Success}
+											if sc := stFn(); idx < sc {
+												return cols[sc]
+											}
+											return p.Surface3
+										}, ui.Animation{Duration: 240 * time.Millisecond, Ease: ui.EaseOut})
+										ui.Box().Key(i).Style(style.Height(4), style.Grow(1), style.Radius(2), style.Background(barBg.Get))
+									}
+									ui.Text(func() string {
+										return m.T(fmt.Sprintf("sync.strength.%d", stFn()))
+									}).Style(style.FontSize(11.5), style.TextColor(style.Palette.TextMuted), style.PaddingStart(6)).ContentTransition(ui.ContentTransition{})
+								})
+								errTextFn := func() string {
+									p1, p2 := s.suSecretSig.Get(), s.pass2Sig.Get()
+									if p2 != "" && p1 != p2 {
+										return locales.SyncMismatch()
+									}
+									return ""
+								}
+								m.field(locales.SyncPassphrase2, "", errTextFn, func() {
+									ui.TextInput(s.pass2Sig).Password(true).Key("pp2")
+								})
+								ui.Text(locales.SyncNoRecovery).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+							})
+						})
 					})
 				})
 			})
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				if s.step == 1 {
-					if s.suBusy {
-						ui.Spinner(c)
-					} else if m.button(c, "test", locales.SyncTest(), nil, "").Disabled(strings.TrimSpace(su.URL) == "").Clicked() {
-						s.suBusy = true
-						setup, win := *su, m.window()
-						go func() {
-							probe := (Sync{a}).Probe(context.Background(), setup)
-							win.Update(func() { s.suBusy, s.probe = false, &probe })
-						}()
-					}
-					ui.Spacer(c)
-					if m.button(c, "cancel", locales.CommonCancel(), nil, "").Clicked() {
-						s.setup = false
-					}
-					if m.button(c, "next", locales.CommonNext(), nil, "primary").Disabled(!canNext).Clicked() {
-						s.step = 2
-					}
-					return
-				}
-				if m.button(c, "back", locales.CommonBack(), nil, "").Clicked() {
-					s.step = 1
-				}
-				ui.Spacer(c)
-				if m.button(c, "cancel", locales.CommonCancel(), nil, "").Clicked() {
-					s.setup = false
-				}
-				label := locales.SyncOpenVault()
-				switch {
-				case unencrypted && newVault:
-					label = locales.SyncCreatePlain()
-				case unencrypted:
-					label = locales.SyncJoinPlain()
-				case newVault:
-					label = locales.SyncCreateVault()
-				}
-				if s.suBusy {
-					ui.Spinner(c)
-				} else if m.button(c, "finish", label, nil, "primary").Disabled(!canFinish).Clicked() {
-					s.suBusy = true
-					setup, win := *su, m.window()
-					setup.Plain = unencrypted
-					go func() {
-						created, err := (Sync{a}).Setup(context.Background(), setup)
-						win.Update(func() {
-							s.suBusy = false
-							if err != nil {
-								m.notices = append(m.notices, Notice{Level: "error", Message: locales.SyncSetupFailed(), Detail: err.Error()})
-								return
-							}
-							key := "sync.vaultOpened"
-							switch {
-							case unencrypted && created:
-								key = "sync.plainCreated"
-							case unencrypted:
-								key = "sync.plainOpened"
-							case created:
-								key = "sync.vaultCreated"
-							}
-							m.notices = append(m.notices, Notice{Level: "success", Message: m.T(key)})
-							s.setup, s.loadedFor = false, ""
+			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+				ui.Show(func() bool { return s.stepSig.Get() == 1 }, func() {
+					ui.Show(s.suBusySig, func() {
+						ui.Spinner()
+					}, func() {
+						m.button("test", locales.SyncTest, nil, "").Disabled(func() bool {
+							return strings.TrimSpace(s.suURLSig.Get()) == ""
+						}).OnClick(func() {
+							s.suBusy = true
+							s.suBusySig.Set(true)
+							setup, win := curSetup(), m.window()
+							go func() {
+								probe := (Sync{a}).Probe(context.Background(), setup)
+								win.Update(func() {
+									s.suBusy, s.probe = false, &probe
+									s.suBusySig.Set(false)
+									s.probeSig.Set(&probe)
+								})
+							}()
 						})
-					}()
-				}
+					})
+					ui.Spacer()
+					m.button("cancel", locales.CommonCancel, nil, "").OnClick(func() {
+						s.setup = false
+						s.setupSig.Set(false)
+					})
+					m.button("next", locales.CommonNext, nil, "primary").Disabled(func() bool { return !canNextFn() }).OnClick(func() {
+						s.step = 2
+						s.stepSig.Set(2)
+					})
+				}, func() {
+					m.button("back", locales.CommonBack, nil, "").OnClick(func() {
+						s.step = 1
+						s.stepSig.Set(1)
+					})
+					ui.Spacer()
+					m.button("cancel", locales.CommonCancel, nil, "").OnClick(func() {
+						s.setup = false
+						s.setupSig.Set(false)
+					})
+					finishLabelFn := func() string {
+						unenc := unencryptedFn()
+						nv := newVaultFn()
+						switch {
+						case unenc && nv:
+							return locales.SyncCreatePlain()
+						case unenc:
+							return locales.SyncJoinPlain()
+						case nv:
+							return locales.SyncCreateVault()
+						}
+						return locales.SyncOpenVault()
+					}
+					ui.Show(s.suBusySig, func() {
+						ui.Spinner()
+					}, func() {
+						m.button("finish", finishLabelFn, nil, "primary").Disabled(func() bool { return !canFinishFn() }).OnClick(func() {
+							s.suBusy = true
+							s.suBusySig.Set(true)
+							setup, win := curSetup(), m.window()
+							unenc, nv := setup.Plain, ui.Untrack(newVaultFn)
+							_ = nv
+							go func() {
+								created, err := (Sync{a}).Setup(context.Background(), setup)
+								win.Update(func() {
+									s.suBusy = false
+									s.suBusySig.Set(false)
+									if err != nil {
+										m.notice(Notice{Level: "error", Message: locales.SyncSetupFailed(), Detail: err.Error()})
+										return
+									}
+									key := "sync.vaultOpened"
+									switch {
+									case unenc && created:
+										key = "sync.plainCreated"
+									case unenc:
+										key = "sync.plainOpened"
+									case created:
+										key = "sync.vaultCreated"
+									}
+									m.notice(Notice{Level: "success", Message: m.T(key)})
+									s.setup, s.loadedFor = false, ""
+									s.setupSig.Set(false)
+									m.loadSync()
+								})
+							}()
+						})
+					})
+				})
 			})
 		})
 	})
@@ -1110,84 +1526,97 @@ func (m *mainUI) syncSetupDialog(c *ui.Context) {
 
 // ---- Advanced ----
 
-func (m *mainUI) advancedTab(c *ui.Context) {
-	s, p, a, st, info, state := &m.settings, m.pal, m.a, m.st, m.info, m.state
-	m.section(c, "core", locales.AdvCore(), func() {
-		selRow(m, c, "mode", locales.AdvCoreMode(), locales.AdvCoreModeDesc(), st.CoreMode, []string{"auto", "sidecar", "service"},
-			[]string{locales.AdvCoreAuto(), locales.AdvCoreSidecar(), locales.AdvCoreService()}, "coreMode", 190)
-		pid := "—"
-		if state.Core.PID != 0 {
-			pid = fmt.Sprint(state.Core.PID)
+func (m *mainUI) advancedTab() {
+	a, info := m.a, m.info
+	m.section("core", locales.AdvCore, func() {
+		selRow(m, "mode", locales.AdvCoreMode, locales.AdvCoreModeDesc, func() string { return m.settingsRead().CoreMode }, []string{"auto", "sidecar", "service"},
+			func() []string { return []string{locales.AdvCoreAuto(), locales.AdvCoreSidecar(), locales.AdvCoreService()} }, "coreMode", 190)
+		descFn := func() string {
+			state := m.stateRead()
+			pid := "—"
+			if state.Core.PID != 0 {
+				pid = fmt.Sprint(state.Core.PID)
+			}
+			return fmt.Sprintf("%s · %s · PID %s · mihomo %s", m.T("core."+state.Core.Status), state.Core.Mode, pid, cmp.Or(state.Core.CoreVersion, info.CoreVersion))
 		}
-		desc := fmt.Sprintf("%s · %s · PID %s · mihomo %s", m.T("core."+state.Core.Status), state.Core.Mode, pid, cmp.Or(state.Core.CoreVersion, info.CoreVersion))
-		m.setting(c, "status", locales.CoreStatus(), desc, func() {
-			if m.button(c, "restart", locales.CoreRestart(), icRefreshCw, "").Clicked() {
+		m.setting("status", locales.CoreStatus, descFn, func() {
+			m.button("restart", locales.CoreRestart, icRefreshCw, "").OnClick(func() {
 				m.run(locales.CommonFailed(), func() error { return Core{a}.Restart(context.Background()) }, func(err error) {
 					if err == nil {
-						m.notices = append(m.notices, Notice{Level: "info", Message: locales.AdvRestarting()})
+						m.notice(Notice{Level: "info", Message: locales.AdvRestarting()})
 					}
 				})
-			}
-		})
-	})
-	m.section(c, "light", locales.AdvLightweight(), func() {
-		m.setting(c, "auto", locales.AdvLightAuto(), locales.AdvLightAutoDesc(), func() {
-			m.collapseInline(c, "light", st.Lightweight.AutoEnter, func() {
-				m.numberIn(c, "light", st.Lightweight.DelayMinutes, 1, 1440, 80, func(n int) { m.set("lightweight.delayMinutes", n) })
-				ui.Text(c, locales.CommonMinutes()).TextColor(p.TextMuted).SingleLine()
 			})
-			v := st.Lightweight.AutoEnter
-			if ui.Switch(c.Key("sw"), &v).Changed() {
-				m.set("lightweight.autoEnter", v)
-			}
 		})
-		m.setting(c, "now", locales.AdvLightNow(), locales.AdvLightNowDesc(), func() {
-			if m.button(c, "enter", locales.AdvEnter(), nil, "").Clicked() {
+	})
+	m.section("light", locales.AdvLightweight, func() {
+		m.setting("auto", locales.AdvLightAuto, locales.AdvLightAutoDesc, func() {
+			m.collapseInline("light", func() bool { return m.settingsRead().Lightweight.AutoEnter }, func() {
+				m.numberIn("light", func() int { return m.settingsRead().Lightweight.DelayMinutes }, 1, 1440, 80, func(n int) { m.set("lightweight.delayMinutes", n) })
+				ui.Text(locales.CommonMinutes).Style(style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
+			})
+			sw := ui.NewSignal(ui.Untrack(func() bool { return m.settingsRead().Lightweight.AutoEnter }))
+			ui.Watch(func() bool { return m.settingsRead().Lightweight.AutoEnter }, setVal(sw))
+			ui.Switch(sw, "").Key("sw").Label(locales.AdvLightAuto).OnChange(func() {
+				m.set("lightweight.autoEnter", sw.Peek())
+			})
+		})
+		m.setting("now", locales.AdvLightNow, locales.AdvLightNowDesc, func() {
+			m.button("enter", locales.AdvEnter, nil, "").OnClick(func() {
 				(AppService{a}).EnterLightweight()
-			}
+			})
 		})
 	})
-	m.section(c, "agent", locales.AdvAgent(), func() {
-		m.swRow(c, "control", locales.AdvAgentControl(), locales.AdvAgentControlDesc(), st.Agent.Enabled, "agent.enabled")
+	m.section("agent", locales.AdvAgent, func() {
+		m.swRow("control", locales.AdvAgentControl, locales.AdvAgentControlDesc, func() bool { return m.settingsRead().Agent.Enabled }, "agent.enabled")
 	})
-	m.section(c, "logs", locales.AdvLogs(), func() {
-		selRow(m, c, "level", locales.AdvAppLogLevel(), locales.AdvAppLogLevelDesc(), st.Logs.Level, []string{"debug", "info", "warn", "error"},
-			[]string{locales.LogsDebug(), locales.LogsInfo(), locales.LogsWarning(), locales.LogsError()}, "logs.level", 130)
-		m.setting(c, "size", locales.AdvLogSize(), locales.AdvLogSizeDesc(), func() {
-			m.numberIn(c, "logsize", st.Logs.MaxSizeMB, 1, 512, 70, func(n int) { m.set("logs.maxSizeMb", n) })
-			ui.Text(c, "MB ×").TextColor(p.TextMuted)
-			m.numberIn(c, "logfiles", st.Logs.MaxFiles, 1, 50, 60, func(n int) { m.set("logs.maxFiles", n) })
+	m.section("logs", locales.AdvLogs, func() {
+		selRow(m, "level", locales.AdvAppLogLevel, locales.AdvAppLogLevelDesc, func() string { return m.settingsRead().Logs.Level }, []string{"debug", "info", "warn", "error"},
+			func() []string {
+				return []string{locales.LogsDebug(), locales.LogsInfo(), locales.LogsWarning(), locales.LogsError()}
+			}, "logs.level", 130)
+		m.setting("size", locales.AdvLogSize, locales.AdvLogSizeDesc, func() {
+			m.numberIn("logsize", func() int { return m.settingsRead().Logs.MaxSizeMB }, 1, 512, 70, func(n int) { m.set("logs.maxSizeMb", n) })
+			ui.Text("MB ×").Style(style.TextColor(style.Palette.TextMuted))
+			m.numberIn("logfiles", func() int { return m.settingsRead().Logs.MaxFiles }, 1, 50, 60, func(n int) { m.set("logs.maxFiles", n) })
 		})
 		days := []int{0, 1, 7, 30, 90}
-		var labels []string
-		for _, d := range days {
-			if d == 0 {
-				labels = append(labels, locales.AdvNever())
-			} else {
-				labels = append(labels, locales.AdvKeepDays(fmt.Sprint(d)))
-			}
-		}
-		selRow(m, c, "clean", locales.AdvLogClean(), locales.AdvLogCleanDesc(), st.Logs.AutoCleanDays, days, labels, "logs.autoCleanDays", 150)
-	})
-	m.section(c, "folders", locales.AdvFolders(), func() {
-		for _, f := range []struct{ key, label, path string }{{"data", locales.AdvDataDir(), info.DataDir}, {"core", locales.AdvCoreDir(), info.CoreDir}, {"logs", locales.AdvLogsDir(), info.LogsDir}} {
-			m.setting(c, f.key, f.label, f.path, func() {
-				if m.button(c, "open", locales.CommonOpen(), icFolderOpen, "").Clicked() {
-					kind := f.key
-					m.run(locales.CommonFailed(), func() error { return AppService{a}.OpenDir(kind) }, nil)
+		dayLabelsFn := func() []string {
+			var labels []string
+			for _, d := range days {
+				if d == 0 {
+					labels = append(labels, locales.AdvNever())
+				} else {
+					labels = append(labels, locales.AdvKeepDays(fmt.Sprint(d)))
 				}
+			}
+			return labels
+		}
+		selRow(m, "clean", locales.AdvLogClean, locales.AdvLogCleanDesc, func() int { return m.settingsRead().Logs.AutoCleanDays }, days, dayLabelsFn, "logs.autoCleanDays", 150)
+	})
+	m.section("folders", locales.AdvFolders, func() {
+		for _, f := range []struct {
+			key   string
+			label func() string
+			path  string
+		}{{"data", locales.AdvDataDir, info.DataDir}, {"core", locales.AdvCoreDir, info.CoreDir}, {"logs", locales.AdvLogsDir, info.LogsDir}} {
+			kind := f.key
+			m.setting(f.key, f.label, f.path, func() {
+				m.button("open", locales.CommonOpen, icFolderOpen, "").OnClick(func() {
+					m.run(locales.CommonFailed(), func() error { return AppService{a}.OpenDir(kind) }, nil)
+				})
 			})
 		}
 	})
-	m.section(c, "security", locales.AdvSecurity(), func() {
+	m.section("security", locales.AdvSecurity, func() {
 		desc := locales.AdvAtRestFile()
 		tone := "warning"
 		if info.KeyringSecure {
 			desc, tone = locales.AdvAtRestSecure(info.Keyring), "success"
 		}
-		m.setting(c, "rest", locales.AdvAtRest(), desc, func() { m.badge(c, info.Keyring, tone) })
-		m.setting(c, "diag", locales.AdvDiagnostics(), locales.AdvDiagnosticsDesc(), func() {
-			if m.button(c, "copy", locales.CommonCopy(), icBug, "").Clicked() {
+		m.setting("rest", locales.AdvAtRest, desc, func() { m.badge(info.Keyring, tone) })
+		m.setting("diag", locales.AdvDiagnostics, locales.AdvDiagnosticsDesc, func() {
+			m.button("copy", locales.CommonCopy, icBug, "").OnClick(func() {
 				m.run(locales.CommonFailed(), func() error {
 					text, err := (AppService{a}).Diagnostics(context.Background())
 					if err == nil {
@@ -1196,30 +1625,29 @@ func (m *mainUI) advancedTab(c *ui.Context) {
 					}
 					return err
 				}, nil)
-			}
+			})
 		})
 	})
-	m.about(c)
-	m.updatesSection(c)
-	m.section(c, "more", locales.AdvMore(), func() {
-		m.setting(c, "license", locales.AdvLicense(), locales.AdvLicenseDesc(), func() {
-			if m.button(c, "mihomo", "mihomo", icExternalLink, "ghost").Clicked() {
+	m.about()
+	m.updatesSection()
+	m.section("more", locales.AdvMore, func() {
+		m.setting("license", locales.AdvLicense, locales.AdvLicenseDesc, func() {
+			m.button("mihomo", "mihomo", icExternalLink, "ghost").OnClick(func() {
 				go mygo.Shell.OpenExternal("https://github.com/MetaCubeX/mihomo")
-			}
-			if m.button(c, "mygo", "MyGo", icExternalLink, "ghost").Clicked() {
+			})
+			m.button("mygo", "MyGo", icExternalLink, "ghost").OnClick(func() {
 				go mygo.Shell.OpenExternal("https://github.com/egoist/mygo")
-			}
+			})
 		})
-		m.setting(c, "restart", locales.AdvRestartApp(), locales.AdvRestartAppDesc(), func() {
-			if m.button(c, "relaunch", locales.AdvRestart(), nil, "").Clicked() {
+		m.setting("restart", locales.AdvRestartApp, locales.AdvRestartAppDesc, func() {
+			m.button("relaunch", locales.AdvRestart, nil, "").OnClick(func() {
 				go mygo.App.Relaunch()
-			}
-			if m.button(c, "quit", locales.AdvQuit(), icLogOut, "danger").Clicked() {
+			})
+			m.button("quit", locales.AdvQuit, icLogOut, "danger").OnClick(func() {
 				m.confirm(locales.AdvQuitTitle(), locales.AdvQuitMsg(), locales.AdvQuit(), func() { go a.quit() })
-			}
+			})
 		})
 	})
-	_ = s
 }
 
 // members are the image colors of the five: Tomori, Anon, Rāna, Soyo, Taki.
@@ -1227,124 +1655,152 @@ var members = []string{"#77BBDD", "#FF8899", "#77DD77", "#FFDD88", "#7777AA"}
 
 // about is the app, its versions, and its motto, with the band name's five
 // exclamation marks, one per member.
-func (m *mainUI) about(c *ui.Context) {
-	p, info := m.pal, m.info
+func (m *mainUI) about() {
+	c := ui.Current()
+	info := m.info
 	line := fmt.Sprintf("v%s · mihomo %s · MyGo %s · %s/%s", info.Version, info.CoreVersion, info.MyGoVersion, info.OS, info.Arch)
-	ui.Column(c.Key("about")).Gap(8).Children(func() {
-		ui.Text(c, locales.AdvAbout()).FontSize(12).FontWeight(600).TextColor(p.TextMuted)
-		ui.Row(c).Padding(18).Gap(16).Radius(tileRadius).Background(p.Card).AlignItems(ui.Center).Children(func() {
+	ui.Column().Key("about").Style(style.Gap(8)).Children(func() {
+		ui.Text(locales.AdvAbout).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(style.Palette.TextMuted))
+		ui.Row().Style(style.Padding(18), style.Gap(16), style.Radius(tileRadius), style.Background(m.cCard), style.Align(style.Center)).Children(func() {
 			// It drifts round slowly, and a press spins it.
-			logo := ui.ButtonBase(c.Key("logo")).Size(64, 64).Shrink(0).Label("MyGO-Clash")
+			logo := ui.ButtonBase().Key("logo").Style(style.Width(64), style.Height(64), style.NoShrink(true)).Label("MyGO-Clash")
 			pressable(logo)
-			spin := logo.Loop("about", 40*time.Second, ui.Linear)
-			turn := compassSpin(logo)
-			logo.Draw(func(pt *ui.Painter, r ui.Rect) {
-				drawCompass(pt, r.X+r.W/2, r.Y+r.H/2, 72, compassLook{Ring: true, Turn: spin*360 + turn, Glints: 1, Glint: p.Spark})
+			spin := ui.Loop(40*time.Second, ui.Linear)
+			turn, spinClick := newCompassSpin()
+			logo.OnClick(spinClick)
+			ui.Effect(func() {
+				_ = spin.Get()
+				_ = turn.Get()
+				logo.Repaint()
 			})
-			ui.Column(c).Grow(1).Basis(0).Gap(5).Children(func() {
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.RichText(c, ui.Span{Text: "MyGO", Weight: 700, Color: p.AccentFg}, ui.Span{Text: "-Clash", Weight: 700}).FontSize(18)
-					ui.Box(c).Size(5*4.2+4*3.8, 16).Draw(func(pt *ui.Painter, r ui.Rect) {
+			logo.Draw(func(pt *ui.Painter, r ui.Rect) {
+				drawCompass(pt, r.X+r.W/2, r.Y+r.H/2, 72, compassLook{Ring: true, Turn: spin.Peek()*360 + turn.Peek(), Glints: 1, Glint: m.palette().Spark})
+			})
+			ui.Column().Style(style.Grow(1), style.Basis(0), style.Gap(5)).Children(func() {
+				ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+					ui.RichText(func() {
+						ui.Text("MyGO").Style(style.FontWeight(700), style.TextColor(m.cAccentFg))
+						ui.Text("-Clash").Style(style.FontWeight(700))
+					}).Style(style.FontSize(18))
+					ui.Box().Style(style.Width(5*4.2+4*3.8), style.Height(16)).Draw(func(pt *ui.Painter, r ui.Rect) {
 						w, gap := float32(4.2), float32(3.8)
 						for i, hex := range members {
-							col := ui.Hex(hex)
+							col := style.Hex(hex)
 							x := r.X + float32(i)*(w+gap)
 							pt.Fill(ui.Rect{X: x, Y: r.Y, W: w, H: r.H * 0.66}, col, w/2)
 							pt.FillPath((&ui.Path{}).Circle(x+w/2, r.Y+r.H-w/2, w/2), col)
 						}
 					})
 				})
-				ui.Text(c, line).FontSize(12).TextColor(p.TextMuted).Selectable()
-				ui.Row(c).Gap(8).Wrap().Children(func() {
-					ui.Text(c, "迷子でもいい、前へ進め。").FontSize(12.5).Lang("ja")
-					ui.Text(c, locales.AboutMotto()).FontSize(12.5).TextColor(p.TextMuted)
+				ui.Text(line).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted)).Selectable()
+				ui.Row().Style(style.Gap(8), style.Wrap(true)).Children(func() {
+					ui.Text("迷子でもいい、前へ進め。").Style(style.FontSize(12.5)).Lang("ja")
+					ui.Text(locales.AboutMotto).Style(style.FontSize(12.5), style.TextColor(style.Palette.TextMuted))
 				})
 			})
-			ui.Column(c).Gap(6).AlignItems(ui.End).Shrink(0).Children(func() {
-				if m.button(c, "copy", locales.CommonCopy(), icCopy, "").Clicked() {
+			ui.Column().Style(style.Gap(6), style.Align(style.End), style.NoShrink(true)).Children(func() {
+				m.button("copy", locales.CommonCopy, icCopy, "").OnClick(func() {
 					mygo.Clipboard.WriteText(fmt.Sprintf("MyGO-Clash v%s (mihomo %s, MyGo %s, %s/%s)", info.Version, info.CoreVersion, info.MyGoVersion, info.OS, info.Arch))
 					c.Toast(locales.CommonCopied())
-				}
-				if m.button(c, "onboarding", locales.SettingsOnboarding(), icPlay, "ghost").Tooltip(locales.SettingsOnboardingReplay()).Clicked() {
+				})
+				m.button("onboarding", locales.SettingsOnboarding, icPlay, "ghost").Tooltip(locales.SettingsOnboardingReplay).OnClick(func() {
 					m.replayOnboarding()
-				}
+				})
 			})
 		})
-		ui.Text(c, locales.AboutHomage()).FontSize(11.5).TextColor(p.Faint).Wrap()
+		ui.Text(locales.AboutHomage).Style(style.FontSize(11.5), style.TextColor(m.cFaint))
 	})
 }
 
 // updatesSection checks for new versions of the app, and keeps the choices
 // that Sparkle offers on the Mac.
-func (m *mainUI) updatesSection(c *ui.Context) {
-	p, a, st := m.pal, m.a, m.st
-	u := m.upd
-	if u == nil {
-		if a.updates != nil {
-			v := a.updates.state()
-			m.upd = &v
-			u = &v
-		} else {
-			return
+func (m *mainUI) updatesSection() {
+	s, a := m.settings.ensure(), m.a
+	if a == nil || a.updates == nil {
+		return
+	}
+	curUpd := func() UpdateState {
+		_ = s.updVer.Get()
+		if u := m.updRead(); u != nil {
+			return *u
 		}
+		return a.updates.state()
 	}
-	status := locales.UpdatesNever()
-	switch {
-	case !u.Supported && u.Reason == "dev":
-		status = locales.UpdatesDev()
-	case !u.Supported:
-		status = locales.UpdatesPackage()
-	case u.Checking:
-		status = locales.UpdatesChecking()
-	case u.LastCheck > 0:
-		status = locales.UpdatesLastCheck(m.relTime(time.UnixMilli(u.LastCheck)))
+	statusFn := func() string {
+		u := curUpd()
+		switch {
+		case !u.Supported && u.Reason == "dev":
+			return locales.UpdatesDev()
+		case !u.Supported:
+			return locales.UpdatesPackage()
+		case u.Checking:
+			return locales.UpdatesChecking()
+		case u.LastCheck > 0:
+			return locales.UpdatesLastCheck(m.relTime(time.UnixMilli(u.LastCheck)))
+		}
+		return locales.UpdatesNever()
 	}
-	m.section(c, "updates", locales.UpdatesTitle(), func() {
-		m.setting(c, "check", locales.UpdatesCheck(), status, func() {
-			nb := m.button(c, "notes", m.T("updates.notes"), icHistory, "ghost")
-			// Where the button is now, which the dialog comes out of and
-			// goes back into.
-			if b := nb.Bounds(); b.W > 0 {
-				m.releaseNotes.from = b
-			}
-			if nb.Clicked() {
-				m.openReleaseNotes()
-			}
-			if !u.Supported && u.Reason != "dev" && m.button(c, "releases", locales.UpdatesReleases(), icExternalLink, "ghost").Clicked() {
-				go mygo.Shell.OpenExternal((UpdateService{a}).ReleasesURL())
-			}
-			if m.button(c, "now", locales.UpdatesCheckNow(), nil, "").Clicked() {
-				(UpdateService{a}).Check()
-			}
-		})
-		m.collapseRows(c, "update-ready", u.Ready != "", func() {
-			m.setting(c, "ready", locales.UpdatesReady(u.Ready), locales.UpdatesReadyDesc(), func() {
-				if m.button(c, "relaunch", locales.UpdatesRelaunch(), icRefreshCw, "primary").Clicked() {
-					go mygo.App.Relaunch()
+	m.section("updates", locales.UpdatesTitle, func() {
+		m.setting("check", locales.UpdatesCheck, statusFn, func() {
+			nb := m.button("notes", func() string { return m.T("updates.notes") }, icHistory, "ghost")
+			nb.OnClick(func() {
+				// Where the button is now, which the dialog comes out of and
+				// goes back into.
+				if b := nb.LayoutBounds(); b.W > 0 {
+					m.releaseNotes.from = b
 				}
+				m.openReleaseNotes()
+			})
+			ui.Show(func() bool {
+				u := curUpd()
+				return !u.Supported && u.Reason != "dev"
+			}, func() {
+				m.button("releases", locales.UpdatesReleases, icExternalLink, "ghost").OnClick(func() {
+					go mygo.Shell.OpenExternal((UpdateService{a}).ReleasesURL())
+				})
+			})
+			m.button("now", locales.UpdatesCheckNow, nil, "").OnClick(func() {
+				(UpdateService{a}).Check()
 			})
 		})
-		if !u.Supported {
-			return
-		}
-		m.swRow(c, "auto", locales.UpdatesAuto(), locales.UpdatesAutoDesc(), st.Updates.AutoCheck, "updates.autoCheck")
-		m.setting(c, "interval", locales.UpdatesInterval(), "", func() {
-			vals := []string{"hourly", "daily", "weekly", "monthly"}
-			var labels []string
-			for _, v := range vals {
-				labels = append(labels, m.T("updates."+v))
-			}
-			ui.Box(c).Opacity(map[bool]float32{true: 1, false: 0.5}[st.Updates.AutoCheck]).Children(func() {
-				m.selectOf(c, st.Updates.Interval, vals, labels, 150, func(v string) { m.set("updates.interval", v) })
+		m.collapseRows("update-ready", func() bool { return curUpd().Ready != "" }, func() {
+			m.setting("ready", func() string { return locales.UpdatesReady(curUpd().Ready) }, locales.UpdatesReadyDesc, func() {
+				m.button("relaunch", locales.UpdatesRelaunch, icRefreshCw, "primary").OnClick(func() {
+					go mygo.App.Relaunch()
+				})
 			})
 		})
-		m.setting(c, "install", locales.UpdatesAutoInstall(), locales.UpdatesAutoInstallDesc(), func() {
-			v := u.AutomaticDownloads
-			if ui.Switch(c.Key("sw"), &v).Disabled(!st.Updates.AutoCheck).Changed() {
-				m.run(locales.CommonFailed(), func() error { return UpdateService{a}.SetAutomaticDownloads(v) }, func(error) { m.upd = nil })
-			}
+		ui.Show(func() bool { return curUpd().Supported }, func() {
+			m.swRow("auto", locales.UpdatesAuto, locales.UpdatesAutoDesc, func() bool { return m.settingsRead().Updates.AutoCheck }, "updates.autoCheck")
+			m.setting("interval", locales.UpdatesInterval, "", func() {
+				vals := []string{"hourly", "daily", "weekly", "monthly"}
+				labelsFn := func() []string {
+					var labels []string
+					for _, v := range vals {
+						labels = append(labels, m.T("updates."+v))
+					}
+					return labels
+				}
+				ui.Box().Style(style.Opacity(func() float32 {
+					if m.settingsRead().Updates.AutoCheck {
+						return 1
+					}
+					return 0.5
+				})).Children(func() {
+					m.selectOf(func() string { return m.settingsRead().Updates.Interval }, vals, labelsFn, 150, func(v string) { m.set("updates.interval", v) })
+				})
+			})
+			m.setting("install", locales.UpdatesAutoInstall, locales.UpdatesAutoInstallDesc, func() {
+				sw := ui.NewSignal(ui.Untrack(func() bool { return curUpd().AutomaticDownloads }))
+				ui.Watch(func() bool { return curUpd().AutomaticDownloads }, setVal(sw))
+				ui.Switch(sw, "").Key("sw").Label(locales.UpdatesAutoInstall).Disabled(func() bool { return !m.settingsRead().Updates.AutoCheck }).OnChange(func() {
+					v := sw.Peek()
+					m.run(locales.CommonFailed(), func() error { return UpdateService{a}.SetAutomaticDownloads(v) }, func(error) {
+						m.setUpd(nil)
+					})
+				})
+			})
 		})
-		_ = p
 	})
-	m.releaseNotesDialog(c)
+	m.releaseNotesDialog()
 }

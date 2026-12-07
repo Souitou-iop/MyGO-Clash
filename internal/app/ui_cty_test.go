@@ -1,10 +1,13 @@
 package app
 
 import (
+	"fmt"
 	"slices"
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 	"github.com/mygo-clash/mygo-clash/internal/tools"
 )
 
@@ -89,5 +92,111 @@ func TestLargeCategoryBuildsWhatShows(t *testing.T) {
 	last := of[len(of)-1].Name
 	if tt.HasText(last) {
 		t.Errorf("last card %s, far from view, is built", last)
+	}
+}
+
+func TestFlipGridGlidesDuringContinuousResize(t *testing.T) {
+	m := &mainUI{}
+	items := []int{0, 1, 2, 3}
+	tt := ui.NewTester(func() {
+		m.frame++
+		m.pal = mainPalette(false, false, "", "")
+		m.ensure()
+		ui.Current().SetTheme(m.pal.Theme)
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			flipGrid(m, "g", 12, func(w float32) int {
+				if w < 700 {
+					return 2
+				}
+				return 3
+			}, gridReflowOut, items, func(i int) int { return i }, func(i int, box ui.Element) {
+				box.Style(style.Height(60), style.Background(m.cCard)).Children(func() {
+					ui.Text(fmt.Sprintf("item-%d", i))
+				})
+			})
+		})
+	}, 900, 500)
+	tt.Frame()
+	tt.Advance(500 * time.Millisecond)
+
+	start, ok := tt.Find("item-2")
+	if !ok {
+		t.Fatal("missing item-2")
+	}
+	tt.Resize(580, 500)
+	tt.Resize(570, 500)
+	tt.Advance(100 * time.Millisecond)
+	mid, _ := tt.Find("item-2")
+	tt.Advance(500 * time.Millisecond)
+	end, _ := tt.Find("item-2")
+
+	if !(end.Y > start.Y+20 && end.X < start.X-50) {
+		t.Fatalf("item-2 did not move to row 2 col 0: start=%v end=%v", start, end)
+	}
+	if !(mid.Y > start.Y+1 && mid.Y < end.Y-1) || !(mid.X < start.X-1 && mid.X > end.X+1) {
+		t.Fatalf("item-2 did not glide smoothly during continuous resize: start=%v mid=%v end=%v", start, mid, end)
+	}
+}
+
+func TestSiteBarsGrowAndPulse(t *testing.T) {
+	m := &mainUI{}
+	s := m.cty.ensure()
+	s.sitesBusy = true
+	s.sitesRun = 1
+	s.rounds = map[string][]int{}
+	s.roundsVer = 1
+	s.bumpRounds()
+
+	var bars []ui.Element
+	tt := ui.NewTester(func() {
+		m.frame++
+		m.pal = mainPalette(false, false, "", "")
+		m.ensure()
+		ui.Current().SetTheme(m.pal.Theme)
+		ui.Column().Style(style.Width(160), style.Padding(8)).Children(func() {
+			bars = m.siteBars(func() []int {
+				_ = m.ctyRoundsVer()
+				return s.rounds["google"]
+			}, 200, 26)
+		})
+	}, 200, 80)
+	tt.Frame()
+	tt.Advance(150 * time.Millisecond)
+	if !tt.Animating() {
+		t.Fatal("expected waiting pulse animation while sitesBusy is true")
+	}
+
+	// Land round 0: bar 0 should pop/grow from 0 up to 1 rather than starting at 1.
+	s.rounds["google"] = []int{120}
+	s.roundsVer++
+	s.bumpRounds()
+	tt.Frame()
+	tt.Advance(40 * time.Millisecond)
+	earlyH := bars[0].Bounds().H
+	tt.Advance(500 * time.Millisecond)
+	settledH := bars[0].Bounds().H
+	if !(earlyH < settledH*0.7) {
+		t.Fatalf("expected bar 0 to grow from 0 when round lands: earlyH=%v settledH=%v", earlyH, settledH)
+	}
+
+	// Complete the run: pulse loop must stop cleanly when sitesBusy becomes false.
+	s.sitesBusy = false
+	s.roundsVer++
+	s.bumpRounds()
+	tt.Frame()
+	tt.Advance(500 * time.Millisecond)
+	if tt.Animating() {
+		t.Fatal("expected siteBars animations to stop after sitesBusy becomes false")
+	}
+}
+
+func TestFavoriteGridShowsCards(t *testing.T) {
+	m, tt := ctyBench(t, tools.CategoryGeneral, "", false)
+	m.cty.favoriteOrder = []string{"google", "apple", "github", "cloudflare", "wikipedia"}
+	m.cty.bumpSites()
+	tt.Frame()
+	tt.Advance(500 * time.Millisecond)
+	if !tt.HasText("Google") || !tt.HasText("Apple") {
+		t.Fatalf("expected favorite site cards to show, texts=%q", tt.Texts())
 	}
 }

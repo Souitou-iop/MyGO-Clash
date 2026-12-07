@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 
@@ -14,25 +15,62 @@ import (
 // releaseNotesPage is what the release notes dialog keeps between frames.
 type releaseNotesPage struct {
 	open     bool
+	openSig  *ui.Signal[bool]
 	loaded   bool
-	loading  bool
-	items    []ReleaseNote
-	err      string
+	loading  *ui.Signal[bool]
+	items    *ui.Signal[[]ReleaseNote]
+	err      *ui.Signal[string]
 	expanded map[string]bool
+	expVer   *ui.Signal[uint64]
 	from     ui.Rect // the button that opens it, which it comes out of and closes into
 	md       markdown.Options
-	folds    map[string]*noteFoldState
+}
+
+func (s *releaseNotesPage) ensure() {
+	if s.openSig == nil {
+		s.openSig = ui.NewSignal(s.open)
+	}
+	if s.loading == nil {
+		s.loading = ui.NewSignal(false)
+	}
+	if s.items == nil {
+		s.items = ui.NewSignalFunc[[]ReleaseNote](nil, nil)
+	}
+	if s.err == nil {
+		s.err = ui.NewSignal("")
+	}
+	if s.expanded == nil {
+		s.expanded = map[string]bool{}
+	}
+	if s.expVer == nil {
+		s.expVer = ui.NewSignal[uint64](0)
+	}
+}
+
+func (s *releaseNotesPage) isExpanded(version string) bool {
+	s.ensure()
+	_ = s.expVer.Get()
+	return s.expanded[version]
+}
+
+func (s *releaseNotesPage) toggle(version string) {
+	s.ensure()
+	s.expanded[version] = !s.expanded[version]
+	s.expVer.Update(func(v uint64) uint64 { return v + 1 })
 }
 
 // openReleaseNotes opens the dialog, out of its button, and fetches the
 // notes the first time.
 func (m *mainUI) openReleaseNotes() {
 	s := &m.releaseNotes
+	s.ensure()
 	s.open = true
-	if s.loaded || s.loading {
+	s.openSig.Set(true)
+	if s.loaded || s.loading.Peek() {
 		return
 	}
-	s.loading, s.err = true, ""
+	s.loading.Set(true)
+	s.err.Set("")
 	win := m.window()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -42,16 +80,19 @@ func (m *mainUI) openReleaseNotes() {
 			return
 		}
 		win.Update(func() {
-			s.loading = false
+			s.loading.Set(false)
 			if err != nil {
-				s.err = err.Error()
+				s.err.Set(err.Error())
 				return
 			}
-			s.items, s.loaded, s.err = notes, true, ""
+			s.loaded = true
+			s.err.Set("")
 			s.expanded = map[string]bool{}
 			if len(notes) > 0 {
 				s.expanded[notes[0].Version] = true
 			}
+			s.items.Set(notes)
+			s.expVer.Update(func(v uint64) uint64 { return v + 1 })
 		})
 	}()
 }
@@ -60,7 +101,7 @@ func (m *mainUI) openReleaseNotes() {
 // little larger and more open than the settings around it, and the
 // headings of their sections as quiet labels.
 func (m *mainUI) releaseNotesTheme() *markdown.Theme {
-	p := m.pal
+	p := m.palette()
 	th := markdown.DefaultTheme(p.Theme)
 	th.FontSize = 13.5
 	th.LineHeight = 1.7
@@ -77,45 +118,68 @@ func (m *mainUI) releaseNotesTheme() *markdown.Theme {
 	return th
 }
 
-func (m *mainUI) releaseNotesDialog(c *ui.Context) {
-	s, p := &m.releaseNotes, m.pal
-	_, wh := c.Size()
-	m.modalFrom(c, "release-notes", &s.open, s.from, func() {
-		ui.Column(c).Width(640).Height(min(620, wh-80)).Gap(14).Children(func() {
-			ui.Text(c, m.T("updates.notesTitle")).FontSize(17).FontWeight(650).Padding(2, 4, 0, 4)
-			switch {
-			case s.loading:
-				ui.Column(c).Grow(1).Gap(10).Padding(0, 4).Children(func() {
-					for range 5 {
-						m.skeleton(c, 40)
-					}
-				})
-			case s.err != "":
-				ui.Column(c.Key("failed")).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Gap(10).Transition(revealIn).Children(func() {
-					ui.Text(c, m.T("updates.notesFailed")).TextColor(p.TextMuted)
-					ui.Text(c, s.err).FontSize(12).TextColor(p.Faint).Wrap().Selectable().MaxWidth(480).TextAlign(ui.Center)
-					if m.button(c, "retry", m.T("updates.notesRetry"), icRefreshCw, "").Clicked() {
-						s.loaded, s.expanded = false, nil
-						m.openReleaseNotes()
-					}
-				})
-			case len(s.items) == 0:
-				ui.Column(c.Key("empty")).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Transition(revealIn).Children(func() {
-					ui.Text(c, m.T("updates.notesEmpty")).TextColor(p.TextMuted)
-				})
-			default:
-				s.md.Theme = m.releaseNotesTheme()
-				chinese := strings.HasPrefix(lang(m.a), "zh")
-				ui.Scroll(c.Key("list")).Grow(1).Gap(2).Transition(revealIn).Children(func() {
-					for _, note := range s.items {
-						m.releaseNote(c, note, chinese)
-					}
-				})
-			}
-			ui.Row(c).Justify(ui.End).Children(func() {
-				if m.button(c, "done", locales.CommonDone(), nil, "primary").Clicked() {
-					s.open = false
+func (m *mainUI) releaseNotesDialog() {
+	c := ui.Current()
+	s := &m.releaseNotes
+	s.ensure()
+	m.modalFrom("release-notes", s.openSig, func() ui.Rect { return s.from }, func() {
+		ui.Column().Style(
+			style.Width(640),
+			style.Height(func() float32 { return min(620, c.Size().Get().Height-80) }),
+			style.Gap(14),
+		).Children(func() {
+			ui.Text(func() string { return m.T("updates.notesTitle") }).Style(style.FontSize(17), style.FontWeight(650), style.Padding(2, 4, 0, 4))
+			stateKey := func() string {
+				if s.loading.Get() {
+					return "loading"
 				}
+				if s.err.Get() != "" {
+					return "error"
+				}
+				if len(s.items.Get()) == 0 {
+					return "empty"
+				}
+				return "list"
+			}
+			ui.DynamicOn(stateKey, func(st string) {
+				switch st {
+				case "loading":
+					ui.Column().Style(style.Grow(1), style.Gap(10), style.Padding(0, 4)).Children(func() {
+						for range 5 {
+							m.skeleton(40)
+						}
+					})
+				case "error":
+					ui.Column().Key("failed").Style(style.Grow(1), style.Align(style.Center), style.Justify(style.Center), style.Gap(10), revealIn).Children(func() {
+						ui.Text(func() string { return m.T("updates.notesFailed") }).Style(style.TextColor(style.Palette.TextMuted))
+						ui.Text(s.err).Style(style.FontSize(12), style.TextColor(m.cFaint), style.MaxWidth(480), style.TextAlign(style.Center)).Selectable()
+						m.button("retry", func() string { return m.T("updates.notesRetry") }, icRefreshCw, "").OnClick(func() {
+							s.loaded = false
+							s.expanded = map[string]bool{}
+							s.expVer.Update(func(v uint64) uint64 { return v + 1 })
+							m.openReleaseNotes()
+						})
+					})
+				case "empty":
+					ui.Column().Key("empty").Style(style.Grow(1), style.Align(style.Center), style.Justify(style.Center), revealIn).Children(func() {
+						ui.Text(func() string { return m.T("updates.notesEmpty") }).Style(style.TextColor(style.Palette.TextMuted))
+					})
+				case "list":
+					ui.DynamicOn(func() *palette { return m.palette() }, func(_ *palette) {
+						s.md.Theme = m.releaseNotesTheme()
+						ui.ScrollView().Key("list").Style(style.Grow(1), style.Gap(2), revealIn).Children(func() {
+							ui.For(s.items, func(n ReleaseNote) string { return n.Version }, func(note ReleaseNote) {
+								m.releaseNote(note)
+							})
+						})
+					})
+				}
+			})
+			ui.Row().Style(style.Justify(style.End)).Children(func() {
+				m.button("done", locales.CommonDone, nil, "primary").OnClick(func() {
+					s.open = false
+					s.openSig.Set(false)
+				})
 			})
 		})
 	})
@@ -123,117 +187,57 @@ func (m *mainUI) releaseNotesDialog(c *ui.Context) {
 
 // releaseNote is one version: a row that opens and closes it, and its
 // notes folding out below it and back into it.
-func (m *mainUI) releaseNote(c *ui.Context, note ReleaseNote, chinese bool) {
-	s, p := &m.releaseNotes, m.pal
-	open := s.expanded[note.Version]
-	row := ui.ButtonBase(c.Key("toggle-"+note.Version)).Row().Gap(10).Padding(9, 10).Radius(9).AlignItems(ui.Center).Justify(ui.Start)
-	if row.Hovered() {
-		row.Background(p.SurfaceHover)
-	}
+func (m *mainUI) releaseNote(note ReleaseNote) {
+	c := ui.Current()
+	s := &m.releaseNotes
+	openFn := func() bool { return s.isExpanded(note.Version) }
+	row := ui.ButtonBase().Key("toggle-"+note.Version).Style(
+		style.Direction(style.Horizontal), style.Gap(10), style.Padding(9, 10), style.Radius(9),
+		style.Align(style.Center), style.Justify(style.Start),
+		style.Hover(style.Background(style.Palette.SurfaceHover)),
+	)
 	pressable(row)
+	k := ui.AnimateTo(func() float32 { return b2f(openFn()) }, ui.Animation{Duration: collapseDur, Ease: easeStd})
 	row.Children(func() {
 		// The chevron turns as the notes fold out and back.
-		dir := float32(1)
-		if c.Direction() == ui.RightToLeft {
-			dir = -1
+		rot := func() float32 {
+			dir := float32(1)
+			if c.Direction() == ui.RightToLeft {
+				dir = -1
+			}
+			return -90 * dir * (1 - k.Get())
 		}
-		chev := ui.Icon(c.Key("chev-"+note.Version), icChevronDown).FontSize(13).TextColor(p.Faint)
-		k := chev.AnimateTo("open", b2f(open), ui.Animation{Duration: collapseDur, Ease: easeStd})
-		chev.Rotate(-90 * dir * (1 - k))
-		ui.Text(c, "v"+note.Version).FontSize(15).FontWeight(650).FontFeatures("tnum")
+		ui.Icon(icChevronDown).Key("chev-"+note.Version).Style(
+			style.FontSize(13), style.TextColor(m.cFaint), style.Rotate(rot),
+		)
+		ui.Text("v"+note.Version).Style(style.FontSize(15), style.FontWeight(650), style.FontFeatures("tnum"))
 		if note.Version == Version {
-			ui.Text(c, m.T("updates.current")).FontSize(11.5).FontWeight(550).TextColor(p.Accent).Background(p.AccentSoft).Padding(2, 7).Radius(6)
+			ui.Text(func() string { return m.T("updates.current") }).Style(
+				style.FontSize(11.5), style.FontWeight(550),
+				style.TextColor(style.Palette.Accent), style.Background(m.cAccentSoft),
+				style.Padding(2, 7), style.Radius(6),
+			)
 		}
-		ui.Spacer(c)
+		ui.Spacer()
 		if !note.PublishedAt.IsZero() {
-			ui.Text(c, note.PublishedAt.Local().Format("2006-01-02")).FontSize(12).TextColor(p.Faint).FontFeatures("tnum")
+			ui.Text(note.PublishedAt.Local().Format("2006-01-02")).Style(style.FontSize(12), style.TextColor(m.cFaint), style.FontFeatures("tnum"))
 		}
 	})
-	if row.Clicked() {
-		s.expanded[note.Version] = !open
-	}
-	m.noteFold(c, note.Version, open, func() {
-		body := releaseNotesIn(note.Body, chinese)
-		if body == "" {
-			body = "—"
+	row.OnClick(func() {
+		s.toggle(note.Version)
+	})
+	m.collapse(note.Version, openFn, func() {
+		bodyFn := func() string {
+			_ = m.stSig.Get()
+			chinese := strings.HasPrefix(lang(m.a), "zh")
+			if body := releaseNotesIn(note.Body, chinese); body != "" {
+				return body
+			}
+			return "—"
 		}
-		// The notes line up with the version above them, past the
-		// chevron.
-		ui.Box(c).Padding(2, 12, 14, 33).Children(func() {
-			markdown.View(c.Key("md-"+note.Version), body, &s.md)
+		// The notes line up with the version above them, past the chevron.
+		ui.Box().Style(style.Padding(2, 12, 14, 33)).Children(func() {
+			markdown.View(bodyFn, &s.md).Key("md-" + note.Version)
 		})
-	})
-}
-
-// noteFoldState is a version's notes folding out or back: the height they
-// glide from, since when, and the height they last showed at.
-type noteFoldState struct {
-	frame   uint64
-	open    bool
-	from    float32
-	start   time.Time
-	shown   float32
-	natural float32 // the notes' own height
-}
-
-// noteFold shows fn's notes below their row while open. The box takes the
-// notes' own height step by step, so that the versions below are pushed
-// down as they fold out and close up as they fold back, the notes fading
-// with it.
-func (m *mainUI) noteFold(c *ui.Context, version string, open bool, fn func()) {
-	s := &m.releaseNotes
-	if s.folds == nil {
-		s.folds = map[string]*noteFoldState{}
-	}
-	st := s.folds[version]
-	now := c.Now()
-	if st == nil || st.frame+1 < m.frame {
-		if !open {
-			delete(s.folds, version)
-			return
-		}
-		st = &noteFoldState{open: false, start: now}
-		s.folds[version] = st
-	}
-	st.frame = m.frame
-	if st.open != open {
-		st.open, st.from, st.start = open, st.shown, now
-	}
-	t := float32(1)
-	if !c.Preferences().ReduceMotion {
-		t = min(1, float32(now.Sub(st.start))/float32(collapseDur))
-	}
-	if !open && t >= 1 {
-		st.shown = 0
-		return
-	}
-	box := ui.Column(c.Key("fold-" + version)).Clip().Shrink(0)
-	natural := st.natural // as the notes were laid out in the frame before
-	target := float32(0)
-	if open {
-		target = natural
-	}
-	e := easeStd(t)
-	if t < 1 || natural == 0 {
-		st.shown = st.from + (target-st.from)*e
-		box.Height(st.shown)
-		c.AnimationFrame()
-	} else {
-		st.shown = natural
-	}
-	fade := e
-	if !open {
-		fade = 1 - e
-	}
-	box.Opacity(fade)
-	if !open {
-		box.IgnoreInput(true)
-	}
-	box.Children(func() {
-		inner := ui.Column(c.Key("fold-in-" + version)).Shrink(0)
-		if h := inner.LayoutBounds().H; h > 0 {
-			st.natural = h
-		}
-		inner.Children(fn)
 	})
 }

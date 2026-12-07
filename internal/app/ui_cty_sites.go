@@ -2,8 +2,10 @@ package app
 
 import (
 	"math"
+	"slices"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/mygo-clash/mygo-clash/internal/tools"
@@ -18,159 +20,293 @@ const siteCardH = 82
 // siteCard fills box with a site: its logo and name, the dot of its
 // service check where it has one, its star while the pointer is over it,
 // its delay, and a bar each round.
-func (m *mainUI) siteCard(c *ui.Context, st tools.Site, slowest int, box ui.Element) {
-	s, p := &m.cty, m.pal
-	r := s.rounds[st.ID]
-	box.Padding(12).Gap(10).Radius(tileRadius).Background(p.Card).Tooltip(st.URL)
-	hot := box.Hovered()
+func (m *mainUI) siteCard(st tools.Site, slowest any, box ui.Element) {
+	s := m.cty.ensure()
+	hot := ui.NewSignal(false)
+	box.Style(style.Padding(12), style.Gap(10), style.Radius(tileRadius), style.Background(m.cCard))
+	box.Tooltip(st.URL)
+	box.OnHover(hot.Set)
+	roundsFn := func() []int {
+		_ = m.ctyRoundsVer()
+		return s.rounds[st.ID]
+	}
+	starShow := ui.AnimateTo(func() float32 { return b2f(hot.Get()) }, ui.Animation{Duration: 120 * time.Millisecond})
 	box.Children(func() {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			m.logo(c, st.ID, st.Name, 22)
-			ui.Text(c, st.Name).FontSize(13).FontWeight(550).SingleLine().Grow(1).Basis(0)
-			m.siteUnlockDot(c, st.ID)
-			star := ui.Box(c.Key("star-slot")).Shrink(0)
-			star.Opacity(star.AnimateTo("show", b2f(hot), ui.Animation{Duration: 120 * time.Millisecond}))
-			star.Children(func() { m.starButton(c, st.ID).Size(22, 22) })
-			m.siteDelay(c, r)
+		ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+			m.logo(st.ID, st.Name, 22)
+			ui.Text(st.Name).Style(style.FontSize(13), style.FontWeight(550), style.SingleLine(true), style.Grow(1), style.Basis(0))
+			m.siteUnlockDot(st.ID)
+			ui.Box().Key("star-slot").Style(style.NoShrink(true), style.Opacity(starShow.Get)).Children(func() {
+				m.starButton(st.ID, 22)
+			})
+			m.siteDelay(roundsFn)
 		})
-		m.siteBars(c, r, slowest, 26)
+		m.siteBars(roundsFn, slowest, 26)
 	})
 }
 
 // siteUnlockDot is the result of the service check of a site, a dot of
 // its color, its words in its tip; nothing for a site with no check.
-func (m *mainUI) siteUnlockDot(c *ui.Context, site string) {
-	s, p := &m.cty, m.pal
-	for _, u := range s.unlocks {
-		if u.Site != site {
-			continue
+func (m *mainUI) siteUnlockDot(site string) {
+	s := m.cty.ensure()
+	find := func() (tools.Unlock, unlockResult, bool) {
+		_ = m.ctyUnlocksVer()
+		for _, u := range s.unlocks {
+			if u.Site != site {
+				continue
+			}
+			r, ok := s.results[u.ID]
+			if !ok || s.checking[u.ID] {
+				return tools.Unlock{}, unlockResult{}, false
+			}
+			return u, r, true
 		}
-		r, ok := s.results[u.ID]
-		if !ok || s.checking[u.ID] {
-			return
-		}
-		col := p.BorderStrong
-		switch r.Status {
-		case "yes":
-			col = p.Success
-		case "partial":
-			col = p.Warning
-		case "no":
-			col = p.Danger
-		}
-		tip := m.unlockName(u) + " · " + m.T("unlock."+r.Status)
-		if d := unlockDetailText(r.Detail); d != "" {
-			tip += " · " + d
-		}
-		if r.Region != "" && m.reveal() {
-			tip += " · " + r.Region
-		}
-		ui.Box(c.Key("unlock-"+u.ID)).Size(7, 7).Radius(4).Background(col).Shrink(0).Tooltip(tip).Transition(checkIn)
-		return
+		return tools.Unlock{}, unlockResult{}, false
 	}
+	ui.Show(func() bool {
+		_, _, ok := find()
+		return ok
+	}, func() {
+		u := ui.Untrack(func() tools.Unlock { u, _, _ := find(); return u })
+		colFn := func() style.Color {
+			p := m.palette()
+			_, r, ok := find()
+			if !ok {
+				return p.BorderStrong
+			}
+			switch r.Status {
+			case "yes":
+				return p.Success
+			case "partial":
+				return p.Warning
+			case "no":
+				return p.Danger
+			}
+			return p.BorderStrong
+		}
+		tipFn := func() string {
+			cu, r, ok := find()
+			if !ok {
+				return ""
+			}
+			tip := m.unlockName(cu) + " · " + m.T("unlock."+r.Status)
+			if d := unlockDetailText(r.Detail); d != "" {
+				tip += " · " + d
+			}
+			if r.Region != "" && m.reveal() {
+				tip += " · " + r.Region
+			}
+			return tip
+		}
+		ui.Box().Key("unlock-" + u.ID).Style(style.Width(7), style.Height(7), style.Radius(4), style.Background(colFn), style.NoShrink(true), checkIn).Tooltip(tipFn)
+	})
 }
 
 // favoriteGrid lays out 常用's cards in slots, each gliding to its own on
 // a spring. A card dragged (as soon as it moves, or once held) lifts and
 // follows the pointer, the cards it passes making way, a slot along; let
 // go, it springs into the slot it is over and the order is kept.
-func (m *mainUI) favoriteGrid(c *ui.Context, of []tools.Site, card func(tools.Site, ui.Element)) {
-	s := &m.cty
+func (m *mainUI) favoriteGrid(ofFn func() []tools.Site, card func(tools.Site, ui.Element)) {
+	c := ui.Current()
+	s := m.cty.ensure()
 	const gap, least = 12, 180
-	n := len(of)
-	wrap := ui.Box(c.Key("fav-grid"))
-	w := wrap.LayoutBounds().W
-	cols := max(1, int((w+gap)/(least+gap)))
-	rows := (n + cols - 1) / cols
-	wrap.Height(float32(rows)*(siteCardH+gap) - gap)
-	if w <= 0 {
-		return // the slots wait for the width, so that no card glides in from none
+	wrap := ui.Box().Key("fav-grid")
+	wrapSize := wrap.Size()
+	metrics := func() (w float32, n, cols, rows int, cellW float32) {
+		n = len(ofFn())
+		w = wrapSize.Get().Width
+		cols = max(1, int((w+gap)/(least+gap)))
+		rows = (n + cols - 1) / cols
+		if w > 0 {
+			cellW = (w - float32(cols-1)*gap) / float32(cols)
+		}
+		return
 	}
-	cellW := (w - float32(cols-1)*gap) / float32(cols)
-	slot := func(i int) (float32, float32) {
+	wrap.Style(style.Height(func() float32 {
+		_, _, _, rows, _ := metrics()
+		if rows == 0 {
+			return 0
+		}
+		return float32(rows)*(siteCardH+gap) - gap
+	}))
+	slot := func(i int, cellW float32, cols int) (float32, float32) {
 		return float32(i%cols) * (cellW + gap), float32(i/cols) * (siteCardH + gap)
 	}
-	lifted := s.favPress != "" && s.favLift
-	target := func() int {
-		x, y := slot(s.favFrom)
-		col := int(math.Floor(float64((x + s.favDrag.X + cellW/2) / (cellW + gap))))
-		row := int(math.Floor(float64((y + s.favDrag.Y + siteCardH/2) / (siteCardH + gap))))
+	target := func(n, cols, rows int, cellW float32) int {
+		if cellW <= 0 || n == 0 {
+			return 0
+		}
+		from := s.favFromSig.Get()
+		drag := s.favDragSig.Get()
+		x, y := slot(from, cellW, cols)
+		col := int(math.Floor(float64((x + drag.X + cellW/2) / (cellW + gap))))
+		row := int(math.Floor(float64((y + drag.Y + siteCardH/2) / (siteCardH + gap))))
 		col, row = max(0, min(cols-1, col)), max(0, min(rows-1, row))
 		return min(n-1, row*cols+col)
 	}
-	commit := false
+	liftedFn := func() bool { return s.favPressSig.Get() != "" && s.favLiftSig.Get() }
+
 	wrap.Children(func() {
-		for i, st := range of {
-			box := ui.Column(c.Key(st.ID)).Absolute().Width(cellW).Height(siteCardH)
-			// Held, wherever the pointer is: Pressed is false while it is
-			// outside the card, which a quick drag outruns.
-			dx, dy, pressed := box.Dragged()
-			now := c.Now()
-			switch {
-			case pressed && s.favPress == "":
-				s.favPress, s.favPressAt, s.favFrom, s.favDrag, s.favLift = st.ID, now, i, ui.Point{X: dx, Y: dy}, false
-			case pressed && s.favPress == st.ID:
-				s.favDrag.X += dx
-				s.favDrag.Y += dy
-			}
-			mine := s.favPress == st.ID
-			if mine && pressed && !s.favLift {
-				if math.Hypot(float64(s.favDrag.X), float64(s.favDrag.Y)) >= 4 || now.Sub(s.favPressAt) >= regionHold {
-					s.favLift, lifted = true, true
-				} else {
-					c.After(16 * time.Millisecond)
+		ui.Show(func() bool {
+			w, _, _, _, _ := metrics()
+			return w > 0
+		}, func() {
+			ui.For(ofFn, func(st tools.Site) string { return st.ID }, func(st tools.Site) {
+				idxFn := func() int {
+					items := ofFn()
+					return slices.IndexFunc(items, func(x tools.Site) bool { return x.ID == st.ID })
 				}
-			}
-			dragged := mine && s.favLift
-			released := mine && !pressed
-			var x, y float32
-			switch {
-			case dragged && !released:
-				sx, sy := slot(i)
-				maxX, maxY := float32(cols-1)*(cellW+gap), float32(rows-1)*(siteCardH+gap)
-				x = box.Jump("x", rubberBand(sx+s.favDrag.X, 0, maxX))
-				y = box.Jump("y", rubberBand(sy+s.favDrag.Y, 0, maxY))
-			case dragged:
-				tx, ty := slot(target())
-				x, y = box.Spring("x", tx, regionSettle), box.Spring("y", ty, regionSettle)
-			default:
-				at := i
-				if lifted && !mine {
-					from, to := s.favFrom, target()
-					switch {
-					case from < i && i <= to:
-						at--
-					case to <= i && i < from:
-						at++
+				mineFn := func() bool { return s.favPressSig.Get() == st.ID }
+				draggedFn := func() bool { return mineFn() && s.favLiftSig.Get() }
+				posFor := func() (x, y float32, jump bool) {
+					_, n, cols, rows, cellW := metrics()
+					i := idxFn()
+					if i < 0 || cellW <= 0 {
+						return 0, 0, false
 					}
+					if draggedFn() {
+						sx, sy := slot(i, cellW, cols)
+						drag := s.favDragSig.Get()
+						maxX, maxY := float32(cols-1)*(cellW+gap), float32(rows-1)*(siteCardH+gap)
+						return rubberBand(sx+drag.X, 0, maxX), rubberBand(sy+drag.Y, 0, maxY), true
+					}
+					at := i
+					if liftedFn() && !mineFn() {
+						from, to := s.favFromSig.Get(), target(n, cols, rows, cellW)
+						switch {
+						case from < i && i <= to:
+							at--
+						case to <= i && i < from:
+							at++
+						}
+					}
+					tx, ty := slot(at, cellW, cols)
+					return tx, ty, false
 				}
-				tx, ty := slot(at)
-				x, y = box.Spring("x", tx, regionMakeWay), box.Spring("y", ty, regionMakeWay)
-			}
-			box.Left(x).Top(y)
-			if released {
-				commit = commit || dragged
-				if !dragged {
-					s.favPress = ""
+				type xyState struct {
+					x, y float32
+					jump bool
 				}
-			}
-			// Lifted, it grows a little and casts a shadow.
-			up := box.Spring("lift", b2f(dragged && !released), regionLiftSpring)
-			if up > 0.001 {
-				box.Scale(1+0.03*up, 1+0.03*up).ZIndex(10).Shadow(0, 6*up, 18*up, 0, ui.RGBA(0, 0, 0, 0.22*up))
-			}
-			cursor := ui.CursorGrab
-			if dragged && !released {
-				cursor = ui.CursorGrabbing
-			}
-			box.Cursor(cursor)
-			card(st, box)
-		}
+				initXY := ui.Untrack(func() xyState {
+					x, y, jump := posFor()
+					return xyState{x: x, y: y, jump: jump}
+				})
+				xAnim := ui.NewAnimated(initXY.x, ui.Animation{Spring: regionMakeWay})
+				yAnim := ui.NewAnimated(initXY.y, ui.Animation{Spring: regionMakeWay})
+				wasDrag := false
+				ui.Watch(func() xyState {
+					x, y, jump := posFor()
+					return xyState{x: x, y: y, jump: jump}
+				}, func(st, _ xyState) {
+					if st.jump {
+						wasDrag = true
+						xAnim.Jump(st.x)
+						yAnim.Jump(st.y)
+						return
+					}
+					sp := regionMakeWay
+					if wasDrag {
+						wasDrag = false
+						sp = regionSettle
+					}
+					xAnim.Animate(st.x, ui.Animation{Spring: sp})
+					yAnim.Animate(st.y, ui.Animation{Spring: sp})
+				})
+				upAnim := ui.Spring(func() float32 { return b2f(draggedFn()) }, regionLiftSpring)
+				cursorFn := func() style.CursorShape {
+					if draggedFn() {
+						return style.CursorGrabbing
+					}
+					return style.CursorGrab
+				}
+
+				box := ui.Column().Key(st.ID).Style(
+					style.Position(style.Absolute),
+					style.Width(func() float32 { _, _, _, _, cw := metrics(); return cw }),
+					style.Height(siteCardH),
+					style.Left(xAnim.Get),
+					style.Top(yAnim.Get),
+					style.Scale(func() float32 { return 1 + 0.03*upAnim.Get() }),
+					style.ZIndex(func() int {
+						if upAnim.Get() > 0.001 {
+							return 10
+						}
+						return 0
+					}),
+					style.Shadow(func() style.BoxShadow {
+						up := upAnim.Get()
+						if up <= 0.001 {
+							return style.BoxShadow{}
+						}
+						return style.BoxShadow{X: 0, Y: 6 * up, Blur: 18 * up, Color: style.RGBA(0, 0, 0, 0.22*up)}
+					}),
+					style.Cursor(cursorFn),
+				)
+				box.OnPointer(func(ev ui.PointerEvent) {
+					switch ev.Kind {
+					case ui.PointerPress:
+						if ev.Button != 0 {
+							return
+						}
+						if s.favHoldStop != nil {
+							s.favHoldStop()
+							s.favHoldStop = nil
+						}
+						idx := slices.IndexFunc(ofFn(), func(x tools.Site) bool { return x.ID == st.ID })
+						s.favAnchorWin = ev.Window
+						s.favPress = st.ID
+						s.favFrom = idx
+						s.favDrag = ui.Point{}
+						s.favLift = false
+						s.favPressSig.Set(st.ID)
+						s.favFromSig.Set(idx)
+						s.favDragSig.Set(ui.Point{})
+						s.favLiftSig.Set(false)
+						s.favHoldStop = c.After(regionHold, func() {
+							if s.favPressSig.Peek() == st.ID && !s.favLiftSig.Peek() {
+								s.favLift = true
+								s.favLiftSig.Set(true)
+							}
+						})
+					case ui.PointerMove:
+						if s.favPressSig.Peek() != st.ID {
+							return
+						}
+						drag := ui.Point{X: ev.Window.X - s.favAnchorWin.X, Y: ev.Window.Y - s.favAnchorWin.Y}
+						s.favDrag = drag
+						s.favDragSig.Set(drag)
+						if !s.favLiftSig.Peek() && math.Hypot(float64(drag.X), float64(drag.Y)) >= 4 {
+							if s.favHoldStop != nil {
+								s.favHoldStop()
+								s.favHoldStop = nil
+							}
+							s.favLift = true
+							s.favLiftSig.Set(true)
+						}
+					case ui.PointerRelease, ui.PointerCancel:
+						if s.favHoldStop != nil {
+							s.favHoldStop()
+							s.favHoldStop = nil
+						}
+						if s.favPressSig.Peek() == st.ID {
+							dragged := s.favLiftSig.Peek()
+							from := s.favFromSig.Peek()
+							_, n, cols, rows, cellW := metrics()
+							to := target(n, cols, rows, cellW)
+							s.favPress, s.favLift, s.favDrag = "", false, ui.Point{}
+							s.favPressSig.Set("")
+							s.favLiftSig.Set(false)
+							s.favDragSig.Set(ui.Point{})
+							if dragged {
+								m.moveFavorite(from, to)
+							}
+						}
+					}
+				})
+				card(st, box)
+			})
+		})
 	})
-	if commit {
-		m.moveFavorite(s.favFrom, target())
-		s.favPress, s.favLift, s.favDrag = "", false, ui.Point{}
-	}
 }
 
 // lazyCards are the cards of a grid at most this many are built whole; of a
@@ -188,31 +324,23 @@ const lazyMargin = 18
 // builds the cards in view, as the frame before had them, and a margin of
 // them; any other is a plate, a card's box and color, which the frame after
 // it comes into view builds whole.
-func (m *mainUI) siteGrid(c *ui.Context, key any, n int, id func(i int) any, card func(i int, box ui.Element)) {
-	s := &m.cty
+func (m *mainUI) siteGrid(key any, n int, id func(i int) any, card func(i int, box ui.Element)) {
+	idxs := make([]int, n)
+	for i := range n {
+		idxs[i] = i
+	}
 	if n <= lazyCards {
-		m.cardGridOf(c, key, 180, n, id, func(i int) { card(i, ui.Column(c).Grow(1)) })
+		cardGridItems(m, key, 180, idxs, id, func(i int) { card(i, ui.Column().Style(style.Grow(1))) })
 		return
 	}
-	lo, hi := s.lazyLo, s.lazyHi
-	if s.lazyKey != key {
-		lo, hi = 0, 0 // the first screenful, until the grid has been seen
-		s.lazyKey = key
-	}
-	seen := [2]int{n, -1}
-	m.flipGrid(c, key, 12, func(w float32) int { return int((w + 12) / (180 + 12)) }, &reflowOut, n, id, func(i int, box ui.Element) {
-		if box.InView() {
-			seen[0], seen[1] = min(seen[0], i), max(seen[1], i)
-		}
-		if i >= lo-lazyMargin && i <= hi+lazyMargin+lazyCards/2 {
-			box.Children(func() { card(i, ui.Column(c).Grow(1)) })
-			return
-		}
+	flipGrid(m, key, 12, func(w float32) int { return int((w + 12) / (180 + 12)) }, gridReflowOut, idxs, id, func(i int, box ui.Element) {
+		shown := box.InView(ui.InViewOptions{Margin: style.Edges{Top: 600, Bottom: 600}})
 		box.Children(func() {
-			ui.Box(c).Grow(1).Height(siteCardH).Radius(tileRadius).Background(m.pal.Card)
+			ui.Show(shown.Get, func() {
+				card(i, ui.Column().Style(style.Grow(1)))
+			}, func() {
+				ui.Box().Style(style.Grow(1), style.Height(siteCardH), style.Radius(tileRadius), style.Background(m.cCard))
+			})
 		})
 	})
-	if seen[1] >= 0 {
-		s.lazyLo, s.lazyHi = seen[0], seen[1]
-	}
 }

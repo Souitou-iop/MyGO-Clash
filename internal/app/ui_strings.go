@@ -25,7 +25,10 @@ func (m *mainUI) T(key string, args ...any) string {
 			vals[fmt.Sprint(args[i])] = fmt.Sprint(args[i+1])
 		}
 	}
-	return locales.Catalog.Format(i18n.Locale(), catalogKey(key), vals)
+	k := catalogKey(key)
+	return i18n.Say(func(locale string) string {
+		return locales.Catalog.Format(locale, k, vals)
+	})
 }
 
 // catalogKey turns a key of the old catalogs, "action.install-tun", into

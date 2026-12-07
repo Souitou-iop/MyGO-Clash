@@ -3,6 +3,7 @@ package app
 import (
 	"math"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -26,7 +27,7 @@ var onbFlyEase = ui.CubicBezier(0.5, 0, 0.2, 1)
 // onbLandingDraw draws the compass flying home, t seconds after it left,
 // and its landing at home, the sidebar's mark.
 func (m *mainUI) onbLandingDraw(pt *ui.Painter, cp onbPose, t float32, home onbPose) {
-	p := m.pal
+	p := m.palette()
 	// The sidebar's own mark is under where it lands: its place waits for
 	// it, empty, until the landing is done.
 	pt.FillPath((&ui.Path{}).Circle(home.X, home.Y, home.Size*0.6), p.Theme.Background)
@@ -59,13 +60,13 @@ func (m *mainUI) onbLandingDraw(pt *ui.Painter, cp onbPose, t float32, home onbP
 		sx := x + float32(math.Cos(deg*math.Pi/180))*r
 		sy := y + float32(math.Sin(deg*math.Pi/180))*r
 		star := (10 + 2.5*float32(math.Sin(float64(τ)*18+float64(i)))) * (1 - 0.55*in)
-		drawSparkle(pt, sx, sy, star, ui.Hex(hex))
+		drawSparkle(pt, sx, sy, star, s.Hex(hex))
 		// A short trail behind each.
 		for k := 1; k <= 3; k++ {
 			back := deg - float64(k)*9
 			bx := x + float32(math.Cos(back*math.Pi/180))*r
 			by := y + float32(math.Sin(back*math.Pi/180))*r
-			pt.FillPath((&ui.Path{}).Circle(bx, by, 2.4*(1-float32(k)/4)), ui.Hex(hex).Alpha(0.55*(1-float32(k)/4)))
+			pt.FillPath((&ui.Path{}).Circle(bx, by, 2.4*(1-float32(k)/4)), s.Hex(hex).Alpha(0.55*(1-float32(k)/4)))
 		}
 	}
 }

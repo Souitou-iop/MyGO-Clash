@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -18,22 +19,22 @@ import (
 // and color is kept for what is active.
 type palette struct {
 	*ui.Theme
-	Sidebar      ui.Color // behind the navigation
-	Card         ui.Color // cards and panels, a step above the window
-	Surface2     ui.Color // tiles and fields on a card
-	Surface3     ui.Color
-	BorderStrong ui.Color
-	Text2        ui.Color
-	Faint        ui.Color
-	Accent2      ui.Color // what goes up
-	AccentFg     ui.Color // the accent as text
-	AccentSoft   ui.Color
-	AccentSofter ui.Color
-	SuccessSoft  ui.Color
-	WarningSoft  ui.Color
-	DangerSoft   ui.Color
-	Spark        ui.Color // the glints of the icon
-	Dark         bool     // the dark theme
+	Sidebar      style.Color // behind the navigation
+	Card         style.Color // cards and panels, a step above the window
+	Surface2     style.Color // tiles and fields on a card
+	Surface3     style.Color
+	BorderStrong style.Color
+	Text2        style.Color
+	Faint        style.Color
+	Accent2      style.Color // what goes up
+	AccentFg     style.Color // the accent as text
+	AccentSoft   style.Color
+	AccentSofter style.Color
+	SuccessSoft  style.Color
+	WarningSoft  style.Color
+	DangerSoft   style.Color
+	Spark        style.Color // the glints of the icon
+	Dark         bool        // the dark theme
 }
 
 type paletteKey struct {
@@ -54,37 +55,37 @@ func mainPalette(dark, oled bool, accent, font string) *palette {
 	var t *ui.Theme
 	if dark {
 		t = ui.DarkTheme()
-		t.Background, p.Sidebar, p.Card = ui.Hex("#1a1a1d"), ui.Hex("#161618"), ui.Hex("#222226")
-		p.Surface2, p.Surface3 = ui.Hex("#28282d"), ui.Hex("#323238")
-		t.Surface, t.SurfaceHover, t.SurfacePressed = ui.Hex("#2b2b30"), ui.Hex("#34343a"), ui.Hex("#3c3c43")
-		t.Border, p.BorderStrong = ui.Hex("#313137"), ui.Hex("#45454d")
-		t.Text, p.Text2, t.TextMuted, p.Faint = ui.Hex("#ececef"), ui.Hex("#c6c6cc"), ui.Hex("#8e8e97"), ui.Hex("#5f5f68")
-		t.Accent, t.AccentText = ui.Hex("#46acdb"), ui.Hex("#04131b")
-		p.Accent2, p.Spark = ui.Hex("#f2e46e"), ui.Hex("#fbfa70")
-		t.Success, t.Warning, t.Danger = ui.Hex("#5cc985"), ui.Hex("#f0c766"), ui.Hex("#ff6b61")
+		t.Background, p.Sidebar, p.Card = style.Hex("#1a1a1d"), style.Hex("#161618"), style.Hex("#222226")
+		p.Surface2, p.Surface3 = style.Hex("#28282d"), style.Hex("#323238")
+		t.Surface, t.SurfaceHover, t.SurfacePressed = style.Hex("#2b2b30"), style.Hex("#34343a"), style.Hex("#3c3c43")
+		t.Border, p.BorderStrong = style.Hex("#313137"), style.Hex("#45454d")
+		t.Text, p.Text2, t.TextMuted, p.Faint = style.Hex("#ececef"), style.Hex("#c6c6cc"), style.Hex("#8e8e97"), style.Hex("#5f5f68")
+		t.Accent, t.AccentText = style.Hex("#46acdb"), style.Hex("#04131b")
+		p.Accent2, p.Spark = style.Hex("#f2e46e"), style.Hex("#fbfa70")
+		t.Success, t.Warning, t.Danger = style.Hex("#5cc985"), style.Hex("#f0c766"), style.Hex("#ff6b61")
 		if oled {
-			t.Background, p.Sidebar, p.Card = ui.Hex("#000000"), ui.Hex("#000000"), ui.Hex("#0a0a0b")
-			p.Surface2, p.Surface3 = ui.Hex("#101012"), ui.Hex("#19191c")
-			t.Surface, t.SurfaceHover, t.SurfacePressed = ui.Hex("#131315"), ui.Hex("#1b1b1e"), ui.Hex("#232327")
-			t.Border, p.BorderStrong = ui.Hex("#1c1c1f"), ui.Hex("#2c2c31")
+			t.Background, p.Sidebar, p.Card = style.Hex("#000000"), style.Hex("#000000"), style.Hex("#0a0a0b")
+			p.Surface2, p.Surface3 = style.Hex("#101012"), style.Hex("#19191c")
+			t.Surface, t.SurfaceHover, t.SurfacePressed = style.Hex("#131315"), style.Hex("#1b1b1e"), style.Hex("#232327")
+			t.Border, p.BorderStrong = style.Hex("#1c1c1f"), style.Hex("#2c2c31")
 		}
 	} else {
 		t = ui.LightTheme()
-		t.Background, p.Sidebar, p.Card = ui.Hex("#f4f4f5"), ui.Hex("#ededef"), ui.Hex("#ffffff")
-		p.Surface2, p.Surface3 = ui.Hex("#f6f6f7"), ui.Hex("#e9e9ec")
-		t.Surface, t.SurfaceHover, t.SurfacePressed = ui.Hex("#f1f1f3"), ui.Hex("#e8e8eb"), ui.Hex("#dddde1")
-		t.Border, p.BorderStrong = ui.Hex("#e2e2e6"), ui.Hex("#cfcfd5")
-		t.Text, p.Text2, t.TextMuted, p.Faint = ui.Hex("#18181b"), ui.Hex("#3c3c43"), ui.Hex("#6c6c75"), ui.Hex("#a0a0a8")
-		t.Accent, t.AccentText = ui.Hex("#0b88bb"), ui.Hex("#ffffff")
-		p.Accent2, p.Spark = ui.Hex("#b8860b"), ui.Hex("#e3c21a")
-		t.Success, t.Warning, t.Danger = ui.Hex("#1f9254"), ui.Hex("#b26b00"), ui.Hex("#d1333f")
+		t.Background, p.Sidebar, p.Card = style.Hex("#f4f4f5"), style.Hex("#ededef"), style.Hex("#ffffff")
+		p.Surface2, p.Surface3 = style.Hex("#f6f6f7"), style.Hex("#e9e9ec")
+		t.Surface, t.SurfaceHover, t.SurfacePressed = style.Hex("#f1f1f3"), style.Hex("#e8e8eb"), style.Hex("#dddde1")
+		t.Border, p.BorderStrong = style.Hex("#e2e2e6"), style.Hex("#cfcfd5")
+		t.Text, p.Text2, t.TextMuted, p.Faint = style.Hex("#18181b"), style.Hex("#3c3c43"), style.Hex("#6c6c75"), style.Hex("#a0a0a8")
+		t.Accent, t.AccentText = style.Hex("#0b88bb"), style.Hex("#ffffff")
+		p.Accent2, p.Spark = style.Hex("#b8860b"), style.Hex("#e3c21a")
+		t.Success, t.Warning, t.Danger = style.Hex("#1f9254"), style.Hex("#b26b00"), style.Hex("#d1333f")
 	}
 	if c, ok := parseHex(accent); ok {
 		t.Accent, t.AccentText = c, textOn(c)
 	}
-	shade := ui.Hex("#000000")
+	shade := style.Hex("#000000")
 	if dark {
-		shade = ui.Hex("#ffffff")
+		shade = style.Hex("#ffffff")
 	}
 	t.AccentHover, t.AccentPressed = t.Accent.Mix(shade, 0.1), t.Accent.Mix(shade, 0.2)
 	t.InactiveAccent = t.Accent
@@ -94,10 +95,10 @@ func mainPalette(dark, oled bool, accent, font string) *palette {
 		t.Font = font
 	}
 	if dark {
-		p.AccentFg = t.Accent.Mix(ui.Hex("#ffffff"), 0.12)
+		p.AccentFg = t.Accent.Mix(style.Hex("#ffffff"), 0.12)
 		p.AccentSoft, p.AccentSofter = t.Accent.Alpha(0.18), t.Accent.Alpha(0.10)
 	} else {
-		p.AccentFg = t.Accent.Mix(ui.Hex("#000000"), 0.16)
+		p.AccentFg = t.Accent.Mix(style.Hex("#000000"), 0.16)
 		p.AccentSoft, p.AccentSofter = t.Accent.Alpha(0.12), t.Accent.Alpha(0.07)
 	}
 	p.SuccessSoft, p.WarningSoft, p.DangerSoft = t.Success.Alpha(0.13), t.Warning.Alpha(0.15), t.Danger.Alpha(0.12)
@@ -109,18 +110,18 @@ func mainPalette(dark, oled bool, accent, font string) *palette {
 }
 
 // parseHex reads #rgb or #rrggbb.
-func parseHex(s string) (ui.Color, bool) {
+func parseHex(s string) (style.Color, bool) {
 	h := strings.TrimPrefix(strings.TrimSpace(s), "#")
 	if len(h) == 3 {
 		h = string([]byte{h[0], h[0], h[1], h[1], h[2], h[2]})
 	}
 	if len(h) != 6 {
-		return ui.Color{}, false
+		return style.Color{}, false
 	}
 	if _, err := strconv.ParseUint(h, 16, 32); err != nil {
-		return ui.Color{}, false
+		return style.Color{}, false
 	}
-	return ui.Hex("#" + h), true
+	return style.Hex("#" + h), true
 }
 
 // tileRadius rounds the tiles the window is built of.
@@ -128,7 +129,7 @@ const tileRadius = 18
 
 // textOn picks the text color that reads best on a background: white, or
 // the night's navy.
-func textOn(c ui.Color) ui.Color {
+func textOn(c style.Color) style.Color {
 	lin := func(v uint8) float64 {
 		x := float64(v) / 255
 		if x <= 0.04045 {
@@ -138,7 +139,49 @@ func textOn(c ui.Color) ui.Color {
 	}
 	l := 0.2126*lin(c.R) + 0.7152*lin(c.G) + 0.0722*lin(c.B)
 	if 1.05/(l+0.05) >= (l+0.05)/0.0567 {
-		return ui.Hex("#ffffff")
+		return style.Hex("#ffffff")
 	}
-	return ui.Hex("#08131f")
+	return style.Hex("#08131f")
 }
+
+// palette returns the active palette, subscribing the calling binding/effect.
+func (m *mainUI) palette() *palette {
+	if m.palSig != nil {
+		return m.palSig.Get()
+	}
+	if m.pal != nil {
+		return m.pal
+	}
+	return mainPalette(false, false, "", "")
+}
+
+// palPeek returns the active palette without subscribing.
+func (m *mainUI) palPeek() *palette {
+	if m.palSig != nil {
+		return m.palSig.Peek()
+	}
+	if m.pal != nil {
+		return m.pal
+	}
+	return mainPalette(false, false, "", "")
+}
+
+func (m *mainUI) cBg() style.Color           { return m.palette().Theme.Background }
+func (m *mainUI) cText() style.Color         { return m.palette().Theme.Text }
+func (m *mainUI) cTextMuted() style.Color    { return m.palette().Theme.TextMuted }
+func (m *mainUI) cBorder() style.Color       { return m.palette().Theme.Border }
+func (m *mainUI) cDanger() style.Color       { return m.palette().Theme.Danger }
+func (m *mainUI) cSidebar() style.Color      { return m.palette().Sidebar }
+func (m *mainUI) cCard() style.Color         { return m.palette().Card }
+func (m *mainUI) cSurface2() style.Color     { return m.palette().Surface2 }
+func (m *mainUI) cSurface3() style.Color     { return m.palette().Surface3 }
+func (m *mainUI) cBorderStrong() style.Color { return m.palette().BorderStrong }
+func (m *mainUI) cText2() style.Color        { return m.palette().Text2 }
+func (m *mainUI) cFaint() style.Color        { return m.palette().Faint }
+func (m *mainUI) cAccent2() style.Color      { return m.palette().Accent2 }
+func (m *mainUI) cAccentFg() style.Color     { return m.palette().AccentFg }
+func (m *mainUI) cAccentSoft() style.Color   { return m.palette().AccentSoft }
+func (m *mainUI) cAccentSofter() style.Color { return m.palette().AccentSofter }
+func (m *mainUI) cSuccessSoft() style.Color  { return m.palette().SuccessSoft }
+func (m *mainUI) cWarningSoft() style.Color  { return m.palette().WarningSoft }
+func (m *mainUI) cDangerSoft() style.Color   { return m.palette().DangerSoft }

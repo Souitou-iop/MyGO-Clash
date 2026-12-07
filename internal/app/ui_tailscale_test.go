@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/mygo-clash/mygo-clash/internal/app/locales"
 	"github.com/mygo-clash/mygo-clash/internal/config"
@@ -21,24 +22,27 @@ func TestTailscaleSwitchToIdleNodeShowsNoStartingCard(t *testing.T) {
 	m.st.Tailscale.Mode = "off"
 	m.tsPage.edited, m.tsPage.sysMode, m.tsPage.groupsAt = true, "off", m.runtime+1 // no groups to fetch
 	m.ts = coreapi.TailscaleStatus{Source: "off", Peers: []coreapi.TailscalePeer{}}
-	view := func(c *ui.Context) {
+	view := func() {
 		m.frame++
 		m.pal = mainPalette(false, false, "", "")
-		ui.Column(c).Fill().Children(func() { m.tailscaleView(c) })
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() { m.tailscaleView() })
 	}
 	tt := ui.NewTester(view, 900, 700)
 	tt.Frame()
 	tt.Advance(time.Second)
 
 	// The embedded mode is chosen; its status is on its way.
-	m.st.Tailscale.Mode = "embedded"
+	st := m.st
+	st.Tailscale.Mode = "embedded"
 	m.tsPage.sysMode = "embedded"
+	m.setSettings(st)
 	tt.Frame()
 	var shown []int
 	for i := 0; i < 40; i++ {
 		tt.Advance(16 * time.Millisecond)
 		if i == 20 { // the node answers: logged in, not running
 			m.ts = coreapi.TailscaleStatus{Source: "embedded", BackendState: "Stopped", Peers: []coreapi.TailscalePeer{}}
+			m.tsSig.Set(m.ts)
 			tt.Frame()
 		}
 		if tt.HasText(locales.TsStarting()) {
@@ -59,21 +63,24 @@ func TestTailscaleSwitchToSystemShowsNoMissingCard(t *testing.T) {
 	m.st.Tailscale.Mode = "off"
 	m.tsPage.edited, m.tsPage.sysMode, m.tsPage.groupsAt = true, "off", m.runtime+1
 	m.ts = coreapi.TailscaleStatus{Source: "off", Peers: []coreapi.TailscalePeer{}}
-	view := func(c *ui.Context) {
+	view := func() {
 		m.frame++
 		m.pal = mainPalette(false, false, "", "")
-		ui.Column(c).Fill().Children(func() { m.tailscaleView(c) })
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() { m.tailscaleView() })
 	}
 	tt := ui.NewTester(view, 900, 700)
 	tt.Frame()
 	tt.Advance(time.Second)
-	m.st.Tailscale.Mode = "system"
+	st := m.st
+	st.Tailscale.Mode = "system"
 	m.tsPage.sysMode = "system"
+	m.setSettings(st)
 	tt.Frame()
 	for i := 0; i < 40; i++ {
 		tt.Advance(16 * time.Millisecond)
 		if i == 20 {
 			m.ts = coreapi.TailscaleStatus{Source: "system", Available: true, BackendState: "Running", Peers: []coreapi.TailscalePeer{}}
+			m.tsSig.Set(m.ts)
 			tt.Frame()
 		}
 		if tt.HasText(locales.TsNotDetected()) {
@@ -94,10 +101,10 @@ func TestTailscaleShowsItsProfiles(t *testing.T) {
 	m.st.Tailscale.Hostname, m.st.Tailscale.ProxyName = "", "Tailscale"
 	m.tsPage.edited, m.tsPage.sysMode, m.tsPage.groupsAt = true, "embedded", m.runtime+1
 	m.ts = coreapi.TailscaleStatus{Source: "embedded", BackendState: "Stopped", Peers: []coreapi.TailscalePeer{}}
-	view := func(c *ui.Context) {
+	view := func() {
 		m.frame++
 		m.pal = mainPalette(false, false, "", "")
-		ui.Column(c).Fill().Children(func() { m.tailscaleView(c) })
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() { m.tailscaleView() })
 	}
 	tt := ui.NewTester(view, 900, 700)
 	tt.Frame()
@@ -111,10 +118,10 @@ func TestTailscaleProfileDialog(t *testing.T) {
 	m.st.Tailscale.Mode = "off"
 	m.tsPage.sysMode, m.tsPage.groupsAt = "off", m.runtime+1
 	m.tsPage.profOpen, m.tsPage.profName, m.tsPage.profCtrl = true, "Home Headscale", "https://hs.example.com"
-	view := func(c *ui.Context) {
+	view := func() {
 		m.frame++
 		m.pal = mainPalette(false, false, "", "")
-		ui.Column(c).Fill().Children(func() { m.tailscaleView(c) })
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() { m.tailscaleView() })
 	}
 	tt := ui.NewTester(view, 900, 700)
 	tt.Frame()

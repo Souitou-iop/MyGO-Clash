@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/mygo-clash/mygo-clash/internal/app/locales"
@@ -46,7 +47,7 @@ func siteKindOf(d int) delayKind {
 	return delayBad
 }
 
-func siteColorOf(p *palette, d int) ui.Color {
+func siteColorOf(p *palette, d int) style.Color {
 	switch siteKindOf(d) {
 	case delayGood:
 		return p.Success
@@ -58,274 +59,438 @@ func siteColorOf(p *palette, d int) ui.Color {
 	return p.Faint
 }
 
-func (m *mainUI) connectivityView(c *ui.Context) {
-	s, a := &m.cty, m.a
-	running := m.state.Core.Status == coremgr.StatusRunning
+func readInts(v any) []int {
+	switch x := v.(type) {
+	case []int:
+		return x
+	case func() []int:
+		if x != nil {
+			return x()
+		}
+	case *ui.Signal[[]int]:
+		if x != nil {
+			return x.Get()
+		}
+	}
+	return nil
+}
+
+func (m *mainUI) connectivityView() {
+	c := ui.Current()
+	m.ensure()
 	m.ctyInit()
-	m.ctyFollow()
-	// Where checks go out now.
-	if key := (homeKey{m.runtime, m.selection, running, m.st.Clash.Mode}); key != s.exitAt && running {
+	s, a := m.cty.ensure(), m.a
+	runningFn := func() bool { return m.stateRead().Core.Status == coremgr.StatusRunning }
+
+	// Keep lists synced when settings change.
+	ui.Watch(m.ctySettingsKey, func(_, _ string) { m.ctyFollow() })
+
+	// Track where checks go out now.
+	updateExit := func(key, _ homeKey) {
+		if key == s.exitAt || !key.ready || a == nil {
+			return
+		}
 		s.exitAt = key
-		mode, win := m.st.Clash.Mode, m.window()
+		win := m.window()
 		go func() {
 			v, err := (Proxies{a}).View(context.Background())
 			if err == nil {
 				win.Update(func() {
-					s.exit = exitNode(v, mode)
-					if mode == "direct" {
+					s.exit = exitNode(v, key.mode)
+					if key.mode == "direct" {
 						s.exit = "DIRECT"
 					}
+					s.bumpExit()
 				})
 			}
 		}()
 	}
-	m.ctyStart(running)
-	busy := s.sitesBusy || len(s.checking) > 0 || slices.ContainsFunc(exitViews, func(v string) bool { return s.ips[v] != nil && s.ips[v].loading })
-	m.header(c, locales.NavConnectivity(), func() {
-		if m.button(c, "all", locales.UnlockCheckAll(), icPlay, "primary").Disabled(busy || !running).Clicked() {
+	c.Post(func() {
+		st := m.stateRead()
+		cfg := m.settingsRead()
+		running := st.Core.Status == coremgr.StatusRunning
+		updateExit(homeKey{m.runtime, m.selection, running, cfg.Clash.Mode}, homeKey{})
+		m.ctyStart(running)
+	})
+	ui.Watch(func() homeKey {
+		st := m.stateRead()
+		cfg := m.settingsRead()
+		return homeKey{m.runtimeSig.Get(), m.selectionSig.Get(), st.Core.Status == coremgr.StatusRunning, cfg.Clash.Mode}
+	}, updateExit)
+	ui.Watch(runningFn, func(running, _ bool) {
+		if running {
+			m.ctyStart(true)
+		}
+	})
+
+	busyFn := func() bool {
+		_ = s.sitesVer.Get()
+		_ = s.roundsVerSig.Get()
+		_ = s.unlocksVer.Get()
+		_ = s.ipsVer.Get()
+		return s.sitesBusy || len(s.checking) > 0 || slices.ContainsFunc(exitViews, func(v string) bool { return s.ips[v] != nil && s.ips[v].loading })
+	}
+	m.header(locales.NavConnectivity, func() {
+		m.button("all", locales.UnlockCheckAll, icPlay, "primary").Disabled(func() bool { return busyFn() || !runningFn() }).OnClick(func() {
 			m.loadExitIPs()
 			m.testCtySites()
 			m.checkUnlock(nil)
-		}
-	})
-	ui.Scroll(c.Key("cty")).TrackScroll(m.keepScroll("cty")).Grow(1).Padding(4, 22, 22).Gap(14).Children(func() {
-		if !running {
-			m.banner(c, "warning", locales.CommonCoreNotRunning(), func() {
-				if m.button(c, "start", locales.CoreStart(), icRotateCw, "").Clicked() {
-					m.run(locales.CommonFailed(), func() error { return Core{a}.Restart(context.Background()) }, nil)
-				}
-			})
-		}
-		m.ctyTiles(c)
-		dx := 16 * s.viewDir
-		if c.Direction() == ui.RightToLeft {
-			dx = -dx
-		}
-		detail := ui.Column(c.Key(fmt.Sprint("detail-", s.view))).Gap(10)
-		detail.Transition(ui.ElementTransition{Enter: &ui.Motion{X: dx}, Duration: pageMotion, Ease: easeOut})
-		detail.Children(func() {
-			switch s.view {
-			case ctyExit:
-				m.exitDetail(c, running)
-			case ctyUnlock:
-				m.unlockDetail(c, running)
-			case ctySpeed:
-				m.speedDetail(c, running)
-			default:
-				m.sitesDetail(c, running)
-			}
 		})
 	})
-	m.sitesDialog(c, running)
-	m.unlockDialog(c)
+	ui.ScrollView().Key("cty").TrackScroll(m.keepScroll("cty")).Style(style.Grow(1), style.Gap(14), style.Padding(4, 22, 22)).Children(func() {
+		ui.Show(func() bool { return !runningFn() }, func() {
+			m.banner("warning", locales.CommonCoreNotRunning, func() {
+				m.button("start", locales.CoreStart, icRotateCw, "").OnClick(func() {
+					m.run(locales.CommonFailed(), func() error { return Core{a}.Restart(context.Background()) }, nil)
+				})
+			})
+		})
+		m.ctyTiles()
+		ui.DynamicOn(s.viewSig.Get, func(view int) {
+			dx := float32(16 * s.viewDir)
+			if c.Direction() == ui.RightToLeft {
+				dx = -dx
+			}
+			detail := ui.Column().Key(fmt.Sprint("detail-", view)).Style(
+				style.Gap(10),
+				style.Enter(style.X(dx), style.Opacity(0)),
+				ui.Animate(&ui.Transition{Position: true, Size: true, Colors: true, Shadow: true, Pose: true, Opacity: true, Animation: ui.Animation{Duration: pageMotion, Ease: easeOut}}),
+			)
+			detail.Children(func() {
+				switch view {
+				case ctyExit:
+					m.exitDetail(runningFn)
+				case ctyUnlock:
+					m.unlockDetail(runningFn)
+				case ctySpeed:
+					m.speedDetail(runningFn)
+				default:
+					m.sitesDetail(runningFn)
+				}
+			})
+		})
+	})
+	m.sitesDialog(runningFn)
+	m.unlockDialog()
 }
 
 // ---- The tiles ----
 
-func (m *mainUI) ctyTiles(c *ui.Context) {
-	s, p := &m.cty, m.pal
-	tile := func(i int, title string, extra func(), body func()) {
-		on := s.view == i
-		t := ui.ButtonBase(c.Key(i)).Column().Grow(1).Basis(0).MinWidth(0).Height(150).Padding(16, 16, 14).Gap(0).Radius(tileRadius).
-			AlignItems(ui.Stretch).Justify(ui.Start).Clip().Label(title)
-		bg := p.Card
-		switch {
-		case on:
-			bg = p.AccentSofter
-		case t.Hovered():
-			bg = p.Surface2
+func (m *mainUI) ctyTiles() {
+	s := m.cty.ensure()
+	// Four abreast, or two by two when the page is narrow.
+	tilesWrap := ui.Column().Key("tiles-wrap")
+	wrapSize := tilesWrap.Size()
+	colsFn := func() int {
+		if w := wrapSize.Get().Width; w > 0 && w < 760 {
+			return 2
 		}
-		t.Background(t.AnimateColor("bg", bg, ui.Animation{Duration: 180 * time.Millisecond}))
-		k := t.AnimateTo("press", map[bool]float32{true: 0.985, false: 1}[t.Pressed()], pressSpring)
-		t.Scale(k, k)
+		return 4
+	}
+	var tilesFlip *gridFlip[int]
+	tile := func(i int, title any, extra func(), body func()) {
+		onFn := func() bool { return s.viewSig.Get() == i }
+		hot := ui.NewSignal(false)
+		bg := ui.AnimateColorTo(func() style.Color {
+			p := m.palette()
+			switch {
+			case onFn():
+				return p.AccentSofter
+			case hot.Get():
+				return p.Surface2
+			}
+			return p.Card
+		}, ui.Animation{Duration: 180 * time.Millisecond})
+		t := ui.ButtonBase().Key(i).Style(
+			style.Direction(style.Vertical), style.Grow(1), style.Basis(0), style.MinWidth(0), style.Height(150),
+			style.Gap(0), style.Padding(16, 16, 14), style.Radius(tileRadius), style.Align(style.Stretch),
+			style.Justify(style.Start), style.Overflow(style.Clip), style.Background(bg.Get),
+		).Label(readStrFn(title))
+		if tilesFlip != nil {
+			tilesFlip.attach(i, t)
+		}
+		t.OnHover(hot.Set)
+		pressable(t)
 		t.Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).MinHeight(20).Children(func() {
-				col := p.TextMuted
-				if on {
-					col = p.AccentFg
-				}
-				ui.Text(c, title).FontSize(12).FontWeight(600).TextColor(col).SingleLine().Grow(1)
+			ui.Row().Style(style.Gap(8), style.Align(style.Center), style.MinHeight(20)).Children(func() {
+				ui.Text(readStrFn(title)).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(func() style.Color {
+					p := m.palette()
+					if onFn() {
+						return p.AccentFg
+					}
+					return p.TextMuted
+				}), style.SingleLine(true), style.Grow(1))
 				if extra != nil {
 					extra()
 				}
 			})
 			body()
 		})
-		if t.Clicked() && !on {
-			s.viewDir = 1
-			if i < s.view {
-				s.viewDir = -1
-			}
-			s.view = i
-		}
+		t.OnClick(func() {
+			m.ctySetView(i)
+		})
 	}
-	big := func(value, of string) {
-		ui.Row(c).Gap(4).AlignItems(ui.Baseline).Padding(8, 0, 0).Children(func() {
-			ui.Text(c, value).FontSize(30).FontWeight(700).FontFeatures("tnum").ContentTransition(numRoll)
-			if of != "" {
-				ui.Text(c, of).FontSize(15).FontWeight(600).TextColor(p.TextMuted).FontFeatures("tnum")
+	big := func(value any, of any) {
+		ui.Row().Style(style.Gap(4), style.Align(style.Baseline), style.Padding(8, 0, 0)).Children(func() {
+			ui.Text(readStrFn(value)).Style(style.FontSize(30), style.FontWeight(700), style.FontFeatures("tnum")).ContentTransition(numRoll)
+			if of != nil && of != "" {
+				ui.Text(readStrFn(of)).Style(style.FontSize(15), style.FontWeight(600), style.TextColor(style.Palette.TextMuted), style.FontFeatures("tnum"))
 			}
 		})
 	}
-	// Four abreast, or two by two when the page is narrow.
-	grid := ui.Grid(c.Key("tiles")).Gap(12)
-	cols := 4
-	if w := grid.LayoutBounds().W; w > 0 && w < 760 {
-		cols = 2
-	}
-	grid.Columns(cols).Children(func() {
+	tilesWrap.Children(func() {
+		grid := ui.Box().Key("tiles").Style(
+			style.Gap(12),
+			style.NoShrink(true),
+			style.Columns(func() style.TrackList {
+				return style.Repeat(colsFn(), style.Fr(1))
+			}),
+		)
+		tilesFlip = newGridFlip[int](tilesWrap, grid, 12)
+		grid.Children(func() {
 		// Where the traffic leaves.
-		tile(ctyExit, locales.ConnectivityIp(), func() { m.splitBadge(c) }, func() {
-			home, abroad := s.ips["domestic"], s.ips["global"]
-			switch {
-			case abroad == nil || (abroad.loading && abroad.info == nil):
-				ui.Column(c).Padding(12, 0, 0).Gap(8).Children(func() {
-					m.skeleton(c, 22).Width(120)
-					m.skeleton(c, 14).Width(150)
-				})
-			case abroad.info == nil:
-				ui.Text(c, cmp.Or(abroad.err, "—")).FontSize(12).TextColor(p.Faint).MaxLines(3).Padding(12, 0, 0)
-			default:
-				info := abroad.info
-				ui.Row(c).Gap(10).AlignItems(ui.Center).Padding(12, 0, 0).Children(func() {
-					m.flag(c, info.CountryCode, !m.reveal())
-					ui.Text(c, m.ctyMask(cmp.Or(info.Country, "—"))).ContentTransition(maskRoll(m.reveal())).FontSize(20).FontWeight(700).SingleLine().Shrink(1)
-				})
-				ui.Text(c, m.ctyMask(info.IP)).ContentTransition(maskRoll(m.reveal())).FontSize(12.5).Font("ui-monospace").TextColor(p.Text2).SingleLine().Padding(6, 0, 0)
-			}
-			ui.Spacer(c)
-			if home != nil && home.info != nil {
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					m.flagMasked(c, home.info.CountryCode, !m.reveal())
-					ui.Text(c, locales.ConnectivityGroupDomestic()+" "+m.ctyMask(cmp.Or(home.info.ISP, home.info.Country))).FontSize(12).TextColor(p.TextMuted).SingleLine().Shrink(1)
-				})
-			}
-		})
-		// How many sites open, with every round as a cell.
-		d := m.derived()
-		ok, done := d.ok, d.done
-		tile(ctySites, locales.ConnectivitySites(), func() { m.siteVerdict(c) }, func() {
-			v := "—"
-			if done > 0 {
-				v = fmt.Sprint(ok)
-			}
-			big(v, fmt.Sprintf("/%d", len(s.sites)))
-			ui.Spacer(c)
-			m.siteMosaic(c)
-		})
-		// Which services work.
-		yes, part, no, checked := 0, 0, 0, 0
-		for _, u := range s.unlocks {
-			r, has := s.results[u.ID]
-			if !has || s.checking[u.ID] {
-				continue
-			}
-			checked++
-			switch r.Status {
-			case "yes":
-				yes++
-			case "partial":
-				part++
-			case "no":
-				no++
-			}
-		}
-		tile(ctyUnlock, locales.ConnectivityUnlock(), func() {
-			if len(s.checking) > 0 {
-				ui.Spinner(c)
-				return
-			}
-			if no > 0 {
-				ui.Text(c, fmt.Sprintf("✕ %d", no)).FontSize(12).FontWeight(600).TextColor(p.Danger)
-			}
-			if part > 0 {
-				ui.Text(c, fmt.Sprintf("◐ %d", part)).FontSize(12).FontWeight(600).TextColor(p.Warning)
-			}
-		}, func() {
-			v := "—"
-			if checked > 0 {
-				v = fmt.Sprint(yes + part)
-			}
-			big(v, fmt.Sprintf("/%d", len(s.unlocks)))
-			ui.Spacer(c)
-			// The logos share the tile's width, 16 to 20 points each; those
-			// that do not fit are counted at the end.
-			row := ui.Row(c.Key("logos")).Gap(6).AlignItems(ui.Center)
-			size, shown := float32(20), len(s.unlocks)
-			if w, n := row.LayoutBounds().W, float32(len(s.unlocks)); w > 0 && n > 0 {
-				size = min(20, max(16, (w-6*(n-1))/n))
-				if fit := int((w + 6) / (size + 6)); fit < len(s.unlocks) {
-					shown = max(1, fit-1)
+		tile(ctyExit, locales.ConnectivityIp, func() { m.splitBadge() }, func() {
+			ui.DynamicOn(m.ctyIpsVer, func(_ uint64) {
+				home, abroad := s.ips["domestic"], s.ips["global"]
+				switch {
+				case abroad == nil || (abroad.loading && abroad.info == nil):
+					ui.Column().Style(style.Padding(12, 0, 0), style.Gap(8)).Children(func() {
+						m.skeleton(22).Style(style.Width(120))
+						m.skeleton(14).Style(style.Width(150))
+					})
+				case abroad.info == nil:
+					ui.Text(cmp.Or(abroad.err, "—")).Style(style.FontSize(12), style.TextColor(m.cFaint), style.MaxLines(3), style.Padding(12, 0, 0))
+				default:
+					info := abroad.info
+					maskedFn := func() bool { return !m.reveal() }
+					ui.Row().Style(style.Gap(10), style.Align(style.Center), style.Padding(12, 0, 0)).Children(func() {
+						m.flag(info.CountryCode, maskedFn)
+						ui.Text(func() string { return m.ctyMask(cmp.Or(info.Country, "—")) }).ContentTransition(maskRoll(false)).Style(style.FontSize(20), style.FontWeight(700), style.SingleLine(true), style.Shrink(1))
+					})
+					ui.Text(func() string { return m.ctyMask(info.IP) }).ContentTransition(maskRoll(false)).Style(style.FontSize(12.5), style.Font("ui-monospace"), style.TextColor(m.cText2), style.SingleLine(true), style.Padding(6, 0, 0))
 				}
-			}
-			row.Children(func() {
-				for i, u := range s.unlocks {
-					if i == shown {
-						ui.Text(c.Key("more"), fmt.Sprintf("+%d", len(s.unlocks)-shown)).FontSize(11.5).FontWeight(600).TextColor(p.TextMuted).FontFeatures("tnum").SingleLine()
-						break
-					}
-					state := "pending"
-					if r, has := s.results[u.ID]; has {
-						state = r.Status
-					}
-					if s.checking[u.ID] {
-						state = "checking"
-					}
-					box := ui.Box(c.Key(u.ID)).Size(size, size).Shrink(0).Tooltip(u.Name + " · " + m.T("unlock."+state))
-					box.Children(func() {
-						logo := ui.Box(c).Size(size, size)
-						if state == "no" || state == "failed" {
-							logo.Opacity(0.35)
-						}
-						logo.Children(func() { m.logo(c, cmp.Or(u.Site, u.ID), u.Name, size) })
-						dot := p.BorderStrong
-						switch state {
-						case "yes":
-							dot = p.Success
-						case "partial":
-							dot = p.Warning
-						case "no":
-							dot = p.Danger
-						}
-						d := ui.Box(c).Absolute().Right(-2).Bottom(-2).Size(8, 8).Radius(4).Border(2, p.Card)
-						d.Background(d.AnimateColor("c", dot, ui.Animation{Duration: 200 * time.Millisecond}))
-						if state == "checking" {
-							d.Opacity(1 - 0.55*d.Loop("pulse", time.Second, ui.Bounce(ui.EaseInOut)))
-						}
+				ui.Spacer()
+				if home != nil && home.info != nil {
+					maskedFn := func() bool { return !m.reveal() }
+					ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+						m.flagMasked(home.info.CountryCode, maskedFn)
+						ui.Text(func() string {
+							return locales.ConnectivityGroupDomestic() + " " + m.ctyMask(cmp.Or(home.info.ISP, home.info.Country))
+						}).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.Shrink(1))
 					})
 				}
 			})
 		})
-		// The speed, from the last test.
-		tile(ctySpeed, locales.SpeedTitle(), func() {
-			if s.speedBusy {
-				ui.Spinner(c)
+		// How many sites open, with every round as a cell.
+		tile(ctySites, locales.ConnectivitySites, func() { m.siteVerdict() }, func() {
+			big(func() string {
+				_ = m.ctyRoundsVer()
+				_ = m.ctySitesVer()
+				d := m.derived()
+				if d.done > 0 {
+					return fmt.Sprint(d.ok)
+				}
+				return "—"
+			}, func() string {
+				_ = m.ctySitesVer()
+				return fmt.Sprintf("/%d", len(s.sites))
+			})
+			ui.Spacer()
+			m.siteMosaic()
+		})
+		// Which services work.
+		unlockCountsSnapshot := func() (yes, part, no, checked, total int, busy bool) {
+			total = len(s.unlocks)
+			busy = len(s.checking) > 0
+			for _, u := range s.unlocks {
+				r, has := s.results[u.ID]
+				if !has || s.checking[u.ID] {
+					continue
+				}
+				checked++
+				switch r.Status {
+				case "yes":
+					yes++
+				case "partial":
+					part++
+				case "no":
+					no++
+				}
 			}
+			return
+		}
+		unlockCounts := func() (yes, part, no, checked, total int, busy bool) {
+			_ = m.ctyUnlocksVer()
+			return unlockCountsSnapshot()
+		}
+		tile(ctyUnlock, locales.ConnectivityUnlock, func() {
+			ui.DynamicOn(m.ctyUnlocksVer, func(_ uint64) {
+				_, part, no, _, _, busy := unlockCountsSnapshot()
+				if busy {
+					ui.Spinner()
+					return
+				}
+				if no > 0 {
+					ui.Textf("✕ %d", no).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(style.Palette.Danger))
+				}
+				if part > 0 {
+					ui.Textf("◐ %d", part).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(style.Palette.Warning))
+				}
+			})
 		}, func() {
-			r := s.speed
-			down, up, lat := "—", "—", "—"
-			if r != nil && r.Error == "" {
-				if r.Download > 0 {
-					down = mbps(r.Download)
+			big(func() string {
+				yes, part, _, checked, _, _ := unlockCounts()
+				if checked > 0 {
+					return fmt.Sprint(yes + part)
 				}
-				if r.Upload > 0 {
-					up = mbps(r.Upload)
-				}
-				if r.Latency > 0 {
-					lat = fmt.Sprintf("%.0f", r.Latency)
-				}
-			}
-			big(down, "Mbps")
-			ui.Spacer(c)
-			ui.Row(c).Gap(14).AlignItems(ui.Center).Children(func() {
-				ui.Row(c).Gap(3).AlignItems(ui.Center).Children(func() {
-					ui.Icon(c, icArrowUp).FontSize(12).TextColor(p.Accent2)
-					ui.Text(c, up).FontSize(12.5).FontWeight(600).TextColor(p.Text2).FontFeatures("tnum").ContentTransition(numRoll)
+				return "—"
+			}, func() string {
+				_, _, _, _, total, _ := unlockCounts()
+				return fmt.Sprintf("/%d", total)
+			})
+			ui.Spacer()
+			// The logos share the tile's width, 16 to 20 points each; those
+			// that do not fit are counted at the end.
+			row := ui.Row().Key("logos").Style(style.Gap(6), style.Align(style.Center))
+			rowSize := row.Size()
+			row.Children(func() {
+				ui.Dynamic(func() {
+					_ = m.ctyUnlocksVer()
+					w := rowSize.Get().Width
+					size, shown := float32(20), len(s.unlocks)
+					if n := float32(len(s.unlocks)); w > 0 && n > 0 {
+						size = min(20, max(16, (w-6*(n-1))/n))
+						if fit := int((w + 6) / (size + 6)); fit < len(s.unlocks) {
+							shown = max(1, fit-1)
+						}
+					}
+					for i, u := range s.unlocks {
+						u := u
+						if i == shown {
+							ui.Textf("+%d", len(s.unlocks)-shown).Key("more").Style(style.FontSize(11.5), style.FontWeight(600), style.TextColor(style.Palette.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true))
+							break
+						}
+						stateFn := func() string {
+							_ = m.ctyUnlocksVer()
+							if s.checking[u.ID] {
+								return "checking"
+							}
+							if r, has := s.results[u.ID]; has {
+								return r.Status
+							}
+							return "pending"
+						}
+						box := ui.Box().Key(u.ID).Style(style.Width(size), style.Height(size), style.NoShrink(true)).Tooltip(func() string {
+							return u.Name + " · " + m.T("unlock."+stateFn())
+						})
+						box.Children(func() {
+							ui.Box().Style(style.Width(size), style.Height(size), style.Opacity(func() float32 {
+								st := stateFn()
+								if st == "no" || st == "failed" {
+									return 0.35
+								}
+								return 1
+							})).Children(func() { m.logo(cmp.Or(u.Site, u.ID), u.Name, size) })
+							dotCol := ui.AnimateColorTo(func() style.Color {
+								p := m.palette()
+								switch stateFn() {
+								case "yes":
+									return p.Success
+								case "partial":
+									return p.Warning
+								case "no":
+									return p.Danger
+								}
+								return p.BorderStrong
+							}, ui.Animation{Duration: 200 * time.Millisecond})
+							pulse := pulseWhen(func() bool { return stateFn() == "checking" })
+							ui.Box().Style(
+								style.Position(style.Absolute), style.Right(-2), style.Bottom(-2), style.Width(8), style.Height(8),
+								style.Radius(4), style.BorderWidth(2), style.BorderColor(m.cCard),
+								style.Background(dotCol.Get),
+								style.Opacity(func() float32 {
+									if stateFn() == "checking" {
+										return 1 - 0.55*pulse.Get()
+									}
+									return 1
+								}),
+							)
+						})
+					}
 				})
-				ui.Text(c, lat+" ms").FontSize(12.5).TextColor(p.TextMuted).FontFeatures("tnum").ContentTransition(numRoll)
 			})
 		})
+		// The speed, from the last test.
+		tile(ctySpeed, locales.SpeedTitle, func() {
+			ui.Show(func() bool {
+				_ = m.ctySpeedVer()
+				return s.speedBusy
+			}, func() {
+				ui.Spinner()
+			})
+		}, func() {
+			vals := func() (down, up, lat string) {
+				_ = m.ctySpeedVer()
+				down, up, lat = "—", "—", "—"
+				if r := s.speed; r != nil && r.Error == "" {
+					if r.Download > 0 {
+						down = mbps(r.Download)
+					}
+					if r.Upload > 0 {
+						up = mbps(r.Upload)
+					}
+					if r.Latency > 0 {
+						lat = fmt.Sprintf("%.0f", r.Latency)
+					}
+				}
+				return
+			}
+			big(func() string { d, _, _ := vals(); return d }, "Mbps")
+			ui.Spacer()
+			ui.Row().Style(style.Gap(14), style.Align(style.Center)).Children(func() {
+				ui.Row().Style(style.Gap(3), style.Align(style.Center)).Children(func() {
+					ui.Icon(icArrowUp).Style(style.FontSize(12), style.TextColor(m.cAccent2))
+					ui.Text(func() string { _, u, _ := vals(); return u }).Style(style.FontSize(12.5), style.FontWeight(600), style.TextColor(m.cText2), style.FontFeatures("tnum")).ContentTransition(numRoll)
+				})
+				ui.Text(func() string { _, _, l := vals(); return l + " ms" }).Style(style.FontSize(12.5), style.TextColor(style.Palette.TextMuted), style.FontFeatures("tnum")).ContentTransition(numRoll)
+			})
+		})
+		})
 	})
+	type tilesSnap struct {
+		ready bool
+		cols  int
+	}
+	ui.Watch(func() tilesSnap {
+		return tilesSnap{ready: wrapSize.Get().Width > 0, cols: colsFn()}
+	}, func(cur, prev tilesSnap) {
+		if !prev.ready || !cur.ready {
+			return
+		}
+		tilesFlip.glideUniform([]int{ctyExit, ctySites, ctyUnlock, ctySpeed}, cur.cols)
+	})
+}
+
+func pulseWhen(active func() bool) *ui.Animated {
+	c := ui.Current()
+	pulse := ui.NewAnimated(0, ui.Animation{})
+	frames := []ui.Keyframe{{Value: 0}, {At: time.Second, Value: 1, Ease: ui.Bounce(ui.EaseInOut)}}
+	opts := ui.KeyframeOptions{Repeat: ui.RepeatForever, NonMotion: true}
+	alive := true
+	ui.OnCleanup(func() { alive = false })
+	c.Post(func() {
+		if alive && ui.Untrack(active) {
+			pulse.Play(frames, opts)
+		}
+	})
+	ui.Watch(active, func(on, _ bool) {
+		if on {
+			pulse.Play(frames, opts)
+		} else {
+			pulse.Jump(0)
+		}
+	})
+	return pulse
 }
 
 func (m *mainUI) ctyMask(v string) string {
@@ -337,72 +502,70 @@ func (m *mainUI) ctyMask(v string) string {
 
 // splitBadge says whether sites at home and abroad see different
 // addresses: whether the rules split them.
-func (m *mainUI) splitBadge(c *ui.Context) {
-	home, abroad := m.cty.ips["domestic"], m.cty.ips["global"]
-	if home == nil || abroad == nil || home.info == nil || abroad.info == nil {
-		return
-	}
-	if home.info.IP != abroad.info.IP {
-		m.badge(c, locales.ConnectivitySplit(), "success")
-	} else {
-		m.badge(c, locales.ConnectivityNotSplit(), "")
-	}
+func (m *mainUI) splitBadge() {
+	s := m.cty.ensure()
+	ui.DynamicOn(m.ctyIpsVer, func(_ uint64) {
+		home, abroad := s.ips["domestic"], s.ips["global"]
+		if home == nil || abroad == nil || home.info == nil || abroad.info == nil {
+			return
+		}
+		if home.info.IP != abroad.info.IP {
+			m.badge(locales.ConnectivitySplit, "success")
+		} else {
+			m.badge(locales.ConnectivityNotSplit, "")
+		}
+	})
 }
 
 // siteVerdict reads the results like MyIP does: whether sites at home and
 // abroad open.
-func (m *mainUI) siteVerdict(c *ui.Context) {
-	if d := m.derived(); d.verdictKey != "" {
-		m.badge(c, m.T("connectivity.verdict."+d.verdictKey), d.verdictTone)
-	}
+func (m *mainUI) siteVerdict() {
+	ui.DynamicOn(m.ctyRoundsVer, func(_ uint64) {
+		if d := m.derived(); d.verdictKey != "" {
+			key, tone := d.verdictKey, d.verdictTone
+			m.badge(func() string { return m.T("connectivity.verdict." + key) }, tone)
+		}
+	})
 }
 
 // siteMosaic is every site's every round as a small cell, lit as the
 // round lands, as the bars of the sites below are; with more sites than
 // would fit so, every site is one cell, lit as its first round lands, in
 // the color of its best.
-func (m *mainUI) siteMosaic(c *ui.Context) {
-	s, p := &m.cty, m.pal
-	n := len(s.sites)
-	if n == 0 {
-		return
-	}
+func (m *mainUI) siteMosaic() {
+	s := m.cty.ensure()
 	const height = 56
-	wrap := ui.Box(c.Key("mosaic")).Height(height).Clip()
-	w := wrap.LayoutBounds().W
-	if w <= 0 {
-		w = 200
-	}
-	fits := func(cells, tall int, cell, gap float32) (int, bool) {
-		perRow := max(1, int((w+gap)/(cell+gap)))
-		rows := (cells + perRow - 1) / perRow
-		return perRow, float32(rows)*(float32(tall)*cell+float32(tall-1)*gap)+float32(rows-1)*gap*2 <= height
-	}
-	// Rounds when they fit at a readable size, else a cell a site.
-	cell, gap, perRow, rounds := float32(7), float32(2), 1, true
-	for _, size := range []float32{7, 6, 5, 4} {
-		g := max(1, size/3.5)
-		if pr, ok := fits(n, siteRounds, size, g*1.5); ok {
-			cell, gap, perRow = size, g, pr
-			goto drawn
+	layoutFor := func(w float32, n int) (cell, gap float32, perRow int, rounds bool) {
+		if w <= 0 {
+			w = 200
 		}
-	}
-	rounds = false
-	for _, size := range []float32{7, 6, 5, 4, 3, 2} {
-		g := max(1, size/3.5)
-		cell, gap = size, g
-		pr, ok := fits(n, 1, size, g)
-		perRow = pr
-		if ok {
-			break
+		fits := func(cells, tall int, c, g float32) (int, bool) {
+			pr := max(1, int((w+g)/(c+g)))
+			rows := (cells + pr - 1) / pr
+			return pr, float32(rows)*(float32(tall)*c+float32(tall-1)*g)+float32(rows-1)*g*2 <= height
 		}
+		// Rounds when they fit at a readable size, else a cell a site.
+		for _, size := range []float32{7, 6, 5, 4} {
+			g := max(1, size/3.5)
+			if pr, ok := fits(n, siteRounds, size, g*1.5); ok {
+				return size, g, pr, true
+			}
+		}
+		for _, size := range []float32{7, 6, 5, 4, 3, 2} {
+			g := max(1, size/3.5)
+			pr, ok := fits(n, 1, size, g)
+			if ok || size == 2 {
+				return size, g, pr, false
+			}
+		}
+		return 2, 1, 1, false
 	}
-drawn:
-	// One element draws every cell: hundreds of boxes, each its own animated
-	// color and scale, cost a frame more than the rest of the page, which
-	// they cost again whenever one of them moves. Drawn, the cells' motion
-	// repaints the cells alone, without building the page.
-	tipAt := func(x, y float32) string {
+	tipAt := func(x, y, w float32) string {
+		n := len(s.sites)
+		if n == 0 {
+			return ""
+		}
+		cell, gap, perRow, rounds := layoutFor(w, n)
 		if rounds {
 			colW := (w - float32(perRow-1)*gap*1.5) / float32(perRow)
 			rowH := float32(siteRounds)*cell + float32(siteRounds-1)*gap + gap*1.5
@@ -419,17 +582,36 @@ drawn:
 		}
 		return ""
 	}
-	if x, y, over := wrap.PointerPosition(); over {
-		if tip := tipAt(x, y); tip != "" {
-			wrap.Tooltip(tip)
+	wrap := ui.Box().Key("mosaic").Style(style.Height(height), style.Overflow(style.Clip))
+	tip := ui.NewSignal("")
+	wrap.Tooltip(tip)
+	wrap.OnHover(func(in bool) {
+		if !in {
+			tip.Set("")
 		}
-	}
+	})
+	wrap.OnPointer(func(ev ui.PointerEvent) {
+		if ev.Kind == ui.PointerMove || ev.Kind == ui.PointerPress {
+			tip.Set(tipAt(ev.X, ev.Y, wrap.LayoutBounds().W))
+		}
+	})
+	ui.Effect(func() {
+		_ = m.ctyRoundsVer()
+		_ = m.ctySitesVer()
+		wrap.Repaint()
+	})
 	wrap.Draw(func(pt *ui.Painter, r ui.Rect) {
+		n := len(s.sites)
+		if n == 0 {
+			return
+		}
+		p := m.palette()
+		cell, gap, perRow, rounds := layoutFor(r.W, n)
 		now := pt.Now()
 		moving := false
 		// A cell fills with its color and pops in as its round lands, and a
 		// cell waiting for one pulses while the sites are tested.
-		paint := func(x, y float32, from, col ui.Color, at time.Time, wait bool) {
+		paint := func(x, y float32, from, col style.Color, at time.Time, wait bool) {
 			size, c := cell, col
 			switch {
 			case !at.IsZero():
@@ -512,55 +694,127 @@ drawn:
 // siteBars are a site's rounds as bars, on one scale for every site: a
 // bar grows from its floor as its round lands and sinks back as the sites
 // are tested again.
-func (m *mainUI) siteBars(c *ui.Context, r []int, slowest int, h float32) {
-	s, p := &m.cty, m.pal
-	ui.Row(c).Height(h).Gap(4).AlignItems(ui.End).Children(func() {
+func (m *mainUI) siteBars(r any, slowest any, h float32) []ui.Element {
+	s := m.cty.ensure()
+	roundsFn := func() []int {
+		_ = m.ctyRoundsVer()
+		return readInts(r)
+	}
+	slowFn := func() int {
+		_ = m.ctyRoundsVer()
+		return max(1, readInt(slowest))
+	}
+	bars := make([]ui.Element, 0, siteRounds)
+	ui.Row().Style(style.Height(h), style.Gap(4), style.Align(style.End)).Children(func() {
 		for k := range siteRounds {
-			bar := ui.Box(c.Key(k)).Grow(1).Basis(0).Radius(3).TransformOrigin(0.5, 1)
-			target, col, landed := float32(30), p.Surface2, false
-			if !p.Dark {
-				col = p.Surface3
-			}
-			switch {
-			case k < len(r) && r[k] > 0:
-				target, col, landed = float32(30+70*math.Sqrt(float64(r[k])/float64(slowest))), siteColorOf(p, r[k]), true
-				if bar.Hovered() { // its words are made for the bar the pointer is on
-					bar.Tooltip(locales.ConnectivityRound(fmt.Sprint(k+1), fmt.Sprintf("%d ms", r[k])))
+			k := k
+			barState := func() (target float32, col style.Color, landed, waiting bool, tip string) {
+				p := m.palette()
+				rs := roundsFn()
+				slow := slowFn()
+				target = 30
+				col = p.Surface2
+				if !p.Dark {
+					col = p.Surface3
 				}
-			case k < len(r):
-				col, landed = p.Danger.Alpha(0.45), true
-				if bar.Hovered() {
-					bar.Tooltip(locales.ConnectivityRound(fmt.Sprint(k+1), locales.ConnectivityUnreachable()))
+				switch {
+				case k < len(rs) && rs[k] > 0:
+					target = float32(30 + 70*math.Sqrt(float64(rs[k])/float64(slow)))
+					col = siteColorOf(p, rs[k])
+					landed = true
+					tip = locales.ConnectivityRound(fmt.Sprint(k+1), fmt.Sprintf("%d ms", rs[k]))
+				case k < len(rs):
+					col = p.Danger.Alpha(0.45)
+					landed = true
+					tip = locales.ConnectivityRound(fmt.Sprint(k+1), locales.ConnectivityUnreachable())
+				case s.sitesBusy && k == len(rs):
+					col = p.BorderStrong
+					waiting = true
 				}
-			case s.sitesBusy && k == len(r):
-				col = p.BorderStrong
-				bar.Opacity(1 - 0.55*bar.Loop("pulse", time.Second, ui.Bounce(ui.EaseInOut)))
+				return
 			}
-			ht := bar.AnimateTo("h", target, ui.Animation{Duration: 250 * time.Millisecond, Ease: ui.CubicBezier(0.25, 0.1, 0.25, 1)})
-			grow := float32(1)
-			if landed {
-				grow = bar.Keyframes("in", []ui.Keyframe{{Value: 0}, {At: 360 * time.Millisecond, Value: 1, Ease: easeBack}},
-					ui.KeyframeOptions{Run: s.sitesRun<<8 | uint64(k+1)})
-			}
-			bar.HeightPercent(ht).Scale(1, grow).Background(bar.AnimateColor("bg", col, ui.Animation{Duration: 160 * time.Millisecond}))
+			ht := ui.AnimateTo(func() float32 { t, _, _, _, _ := barState(); return t }, ui.Animation{Duration: 250 * time.Millisecond, Ease: ui.CubicBezier(0.25, 0.1, 0.25, 1)})
+			bg := ui.AnimateColorTo(func() style.Color { _, col, _, _, _ := barState(); return col }, ui.Animation{Duration: 160 * time.Millisecond})
+			grow := ui.NewAnimated(1, ui.Animation{})
+			ui.Watch(func() uint64 {
+				_, _, landed, _, _ := barState()
+				if !landed {
+					return 0
+				}
+				return s.sitesRun<<8 | uint64(k+1)
+			}, func(run, _ uint64) {
+				if run != 0 {
+					grow.Jump(0)
+					grow.Play([]ui.Keyframe{{Value: 0}, {At: 360 * time.Millisecond, Value: 1, Ease: easeBack}})
+				} else {
+					grow.Jump(1)
+				}
+			})
+			pulse := pulseWhen(func() bool { _, _, _, waiting, _ := barState(); return waiting })
+			hot := ui.NewSignal(false)
+			bar := ui.Box().Key(k).Style(
+				style.Grow(1), style.Basis(0), style.Radius(3), style.Origin(0.5, 1),
+				style.Height(func() style.Length { return style.Percent(ht.Get()) }),
+				style.ScaleY(grow.Get),
+				style.Background(bg.Get),
+				style.Opacity(func() float32 {
+					_, _, _, waiting, _ := barState()
+					if waiting {
+						return 1 - 0.55*pulse.Get()
+					}
+					return 1
+				}),
+			)
+			bar.OnHover(hot.Set)
+			bar.Tooltip(func() string {
+				if !hot.Get() {
+					return ""
+				}
+				_, _, _, _, tip := barState()
+				return tip
+			})
+			bars = append(bars, bar)
 		}
 	})
+	return bars
 }
 
 // siteDelay is a site's fastest round, in the site's colors.
-func (m *mainUI) siteDelay(c *ui.Context, r []int) {
-	s, p := &m.cty, m.pal
-	best := bestRound(r)
-	switch {
-	case s.sitesBusy && best < 0:
-		ui.Spinner(c)
-	case best == 0:
-		ui.Text(c, locales.ConnectivityUnreachable()).FontSize(12).TextColor(p.Danger).SingleLine().Shrink(0)
-	case best > 0:
-		ui.Text(c, fmt.Sprintf("%d ms", best)).FontSize(12).FontWeight(600).TextColor(siteColorOf(p, best)).FontFeatures("tnum").SingleLine().Shrink(0).ContentTransition(numRoll)
-	default:
-		ui.Text(c, "—").FontSize(12).TextColor(p.Faint)
+func (m *mainUI) siteDelay(r any) {
+	s := m.cty.ensure()
+	roundsFn := func() []int {
+		_ = m.ctyRoundsVer()
+		return readInts(r)
 	}
+	bestFn := func() int { return bestRound(roundsFn()) }
+	stateFn := func() string {
+		best := bestFn()
+		switch {
+		case s.sitesBusy && best < 0:
+			return "busy"
+		case best == 0:
+			return "bad"
+		case best > 0:
+			return "ok"
+		}
+		return "none"
+	}
+	ui.DynamicOn(stateFn, func(st string) {
+		switch st {
+		case "busy":
+			ui.Spinner()
+		case "bad":
+			ui.Text(locales.ConnectivityUnreachable).Style(style.FontSize(12), style.TextColor(style.Palette.Danger), style.SingleLine(true), style.NoShrink(true))
+		case "ok":
+			ui.Text(func() string { return fmt.Sprintf("%d ms", bestFn()) }).Style(
+				style.FontSize(12), style.FontWeight(600),
+				style.TextColor(func() style.Color { return siteColorOf(m.palette(), bestFn()) }),
+				style.FontFeatures("tnum"), style.SingleLine(true), style.NoShrink(true),
+			).ContentTransition(numRoll)
+		default:
+			ui.Text("—").Style(style.FontSize(12), style.TextColor(m.cFaint))
+		}
+	})
 }
 
 func (m *mainUI) catLabel(cat string) string {
@@ -731,19 +985,58 @@ func (m *mainUI) siteVerdictOf() (key, tone string) {
 // a column beside them, however many there are, each saying how many sites
 // it has and marking one with a site that would not open; the country
 // groups fold out under their category as it is chosen.
-func (m *mainUI) sitesDetail(c *ui.Context, running bool) {
-	m.ctyFollow() // shown in the home page's sheet too
-	s, p := &m.cty, m.pal
-	// 常用 leads, empty or not: the user's shortcuts, before the categories.
-	d := m.derived()
-	cats := append([]string{tools.CategoryGeneral}, d.cats...)
-	if !slices.Contains(cats, s.cat) {
-		s.cat = cats[0]
+func (m *mainUI) sitesDetail(running any) {
+	c := ui.Current()
+	s := m.cty.ensure()
+	runningFn := func() bool { return readBool(running) }
+
+	// Keep lists synced when settings change (when opened from home sheet too).
+	ui.Watch(m.ctySettingsKey, func(_, _ string) { m.ctyFollow() })
+
+	// Normalize category & region when sites/order change.
+	validCat := func() string {
+		d := m.derived()
+		cats := append([]string{tools.CategoryGeneral}, d.cats...)
+		cur := s.catSig.Get()
+		if slices.Contains(cats, cur) {
+			return cur
+		}
+		return cats[0]
 	}
-	if !slices.Contains(s.regionOrder, s.region) && len(s.regionOrder) > 0 {
-		s.region = s.regionOrder[0]
+	validRegion := func() string {
+		cur := s.regionSig.Get()
+		if slices.Contains(s.regionOrder, cur) || len(s.regionOrder) == 0 {
+			return cur
+		}
+		return s.regionOrder[0]
 	}
-	byCat, byRegion, favoriteTally, slowest, median := d.byCat, d.byRegion, d.favorite, d.slowest, d.median
+	c.Post(func() {
+		d := m.derived()
+		cats := append([]string{tools.CategoryGeneral}, d.cats...)
+		if !slices.Contains(cats, s.cat) {
+			s.cat = cats[0]
+			s.catSig.Set(s.cat)
+		}
+		if !slices.Contains(s.regionOrder, s.region) && len(s.regionOrder) > 0 {
+			s.region = s.regionOrder[0]
+			s.regionSig.Set(s.region)
+		}
+	})
+	ui.Watch(func() [2]string {
+		_ = s.sitesVer.Get()
+		_ = s.regionVer.Get()
+		return [2]string{validCat(), validRegion()}
+	}, func(pair, _ [2]string) {
+		if pair[0] != "" && s.cat != pair[0] {
+			s.cat = pair[0]
+			s.catSig.Set(pair[0])
+		}
+		if pair[1] != "" && s.region != pair[1] {
+			s.region = pair[1]
+			s.regionSig.Set(pair[1])
+		}
+	})
+
 	pick := func(cat, region string) {
 		if cat == s.cat && (cat != tools.CategoryRegion || region == s.region) {
 			return
@@ -753,51 +1046,95 @@ func (m *mainUI) sitesDetail(c *ui.Context, running bool) {
 		if region != "" {
 			s.region = region
 		}
+		s.catSig.Set(s.cat)
+		s.regionOpenSig.Set(s.regionOpen)
+		s.regionSig.Set(s.region)
 		if s.queue != nil {
 			s.queue.prefer(s.cat, s.region)
 		}
 	}
-	inRegion := s.cat == tools.CategoryRegion
-	regionExpanded := inRegion && s.regionOpen
-	ui.Row(c.Key("sites")).Gap(14).AlignItems(ui.Start).Children(func() {
-		rail := ui.Column(c.Key("rail")).Width(188).Shrink(0).Padding(6).Gap(2).Radius(tileRadius).Background(p.Card)
+	inRegionFn := func() bool { return s.catSig.Get() == tools.CategoryRegion }
+	regionExpandedFn := func() bool { return inRegionFn() && s.regionOpenSig.Get() }
+
+	derivedFn := func() *ctyDerived {
+		_ = s.roundsVerSig.Get()
+		_ = s.sitesVer.Get()
+		return m.derived()
+	}
+
+	ui.Row().Key("sites").Style(style.Gap(14), style.Align(style.Start)).Children(func() {
+		rail := ui.Column().Key("rail").Style(style.Width(188), style.NoShrink(true), style.Padding(6), style.Gap(2), style.Radius(tileRadius), style.Background(m.cCard))
 		thumb := segThumb{rail.ID()}
-		item := func(key, label string, t *siteTally, on, lit bool, indent float32, lead func(), click func()) {
-			b := ui.ButtonBase(c.Key(key)).Row().Height(34).PaddingStart(10 + indent).PaddingEnd(10).Gap(8).Radius(9).AlignItems(ui.Center).Label(label)
-			if !on && b.Hovered() {
-				b.Background(p.Surface2)
-			}
-			b.Transition(hoverFade)
+		item := func(key, label any, tallyFn func() *siteTally, onFn, litFn func() bool, indent float32, lead func(), click func()) {
+			hot := ui.NewSignal(false)
+			b := ui.ButtonBase().Key(key).Style(
+				style.Direction(style.Horizontal), style.Height(34), style.PaddingStart(10+indent), style.PaddingEnd(10),
+				style.Gap(8), style.Radius(9), style.Align(style.Center), hoverFade,
+				style.Background(func() style.Color {
+					if !onFn() && hot.Get() {
+						return m.cSurface2()
+					}
+					return style.Color{}
+				}),
+			).Label(readStrFn(label))
+			b.OnHover(hot.Set)
 			b.Children(func() {
 				// The soft fill slides from the item chosen before.
-				if on {
-					ui.Box(c.Key("thumb")).Absolute().Left(0).Top(0).Right(0).Bottom(0).Radius(9).Background(p.AccentSoft).
-						Transition(ui.ElementTransition{Match: thumb, Animation: &segSlide})
-				}
+				ui.Show(onFn, func() {
+					ui.Box().Key("thumb").Style(
+						style.Position(style.Absolute), style.Left(0), style.Top(0), style.Right(0), style.Bottom(0),
+						style.Radius(9), style.Background(m.cAccentSoft),
+						ui.Animate(&ui.Transition{Animation: segSlide, Position: true, Size: true, Colors: true, Shadow: true, Match: thumb}),
+					)
+				})
 				if lead != nil {
 					lead()
 				}
-				col := p.Text2
-				if on || lit {
-					col = p.AccentFg
+				fg := ui.AnimateColorTo(func() style.Color {
+					p := m.palette()
+					if onFn() || (litFn != nil && litFn()) {
+						return p.AccentFg
+					}
+					return p.Text2
+				}, ui.Animation{Duration: 200 * time.Millisecond})
+				ui.Text(readStrFn(label)).Style(style.FontSize(13), style.FontWeight(560), style.TextColor(fg.Get), style.SingleLine(true), style.Grow(1), style.Basis(0), style.ZIndex(1))
+				if tallyFn != nil {
+					stateFn := func() string {
+						t := tallyFn()
+						if t == nil {
+							return ""
+						}
+						if t.failed > 0 {
+							return "failed"
+						}
+						if t.pending > 0 {
+							return "pending"
+						}
+						return ""
+					}
+					pulse := ui.Loop(time.Second, ui.Bounce(ui.EaseInOut))
+					ui.DynamicOn(stateFn, func(st string) {
+						switch st {
+						case "failed":
+							ui.Box().Key("dot").Style(style.Width(6), style.Height(6), style.Radius(3), style.Background(style.Palette.Danger), style.ZIndex(1), checkIn).Tooltip(locales.ConnectivityUnreachable)
+						case "pending":
+							ui.Box().Key("wait").Style(
+								style.Width(6), style.Height(6), style.Radius(3), style.Background(m.cBorderStrong), style.ZIndex(1),
+								style.Opacity(func() float32 { return 1 - 0.55*pulse.Get() }),
+							)
+						}
+					})
+					ui.Text(func() string {
+						if t := tallyFn(); t != nil {
+							return fmt.Sprint(t.n)
+						}
+						return "0"
+					}).Style(style.FontSize(11.5), style.TextColor(m.cFaint), style.FontFeatures("tnum"), style.ZIndex(1)).ContentTransition(numRoll)
 				}
-				txt := ui.Text(c, label).FontSize(13).FontWeight(560).SingleLine().Grow(1).Basis(0).ZIndex(1)
-				txt.TextColor(txt.AnimateColor("fg", col, ui.Animation{Duration: 200 * time.Millisecond}))
-				if t == nil {
-					return
-				}
-				switch {
-				case t.failed > 0:
-					ui.Box(c.Key("dot")).Size(6, 6).Radius(3).Background(p.Danger).ZIndex(1).Transition(checkIn).Tooltip(locales.ConnectivityUnreachable())
-				case t.pending > 0:
-					d := ui.Box(c.Key("wait")).Size(6, 6).Radius(3).Background(p.BorderStrong).ZIndex(1)
-					d.Opacity(1 - 0.55*d.Loop("pulse", time.Second, ui.Bounce(ui.EaseInOut)))
-				}
-				ui.Text(c, fmt.Sprint(t.n)).FontSize(11.5).TextColor(p.Faint).FontFeatures("tnum").ZIndex(1).ContentTransition(numRoll)
 			})
-			if b.Clicked() {
+			b.OnClick(func() {
 				click()
-			}
+			})
 		}
 		regionToggle := func() {
 			if s.cat != tools.CategoryRegion {
@@ -805,6 +1142,8 @@ func (m *mainUI) sitesDetail(c *ui.Context, running bool) {
 			} else {
 				s.regionOpen = !s.regionOpen
 			}
+			s.catSig.Set(s.cat)
+			s.regionOpenSig.Set(s.regionOpen)
 			if s.queue != nil {
 				s.queue.prefer(s.cat, s.region)
 			}
@@ -814,47 +1153,36 @@ func (m *mainUI) sitesDetail(c *ui.Context, running bool) {
 		// and follows the pointer, the rows it passes making way for it, a
 		// slot up or down, with a little bounce; let go, it springs into the
 		// slot it is over, as fast as it was thrown, and the order is kept.
-		n := len(s.regionOrder)
-		lifted := s.regionPress != "" && s.regionLift
+		liftedFn := func() bool { return s.regionPressSig.Get() != "" && s.regionLiftSig.Get() }
 		regionTo := func() int {
-			return max(0, min(n-1, s.regionFrom+int(math.Round(float64(s.regionDragY/regionPitch)))))
+			n := len(s.regionOrder)
+			return max(0, min(n-1, s.regionFromSig.Get()+int(math.Round(float64(s.regionDragYSig.Get()/regionPitch)))))
 		}
-		commit := false
-		regionItem := func(reg string, idx int) {
+		regionItem := func(reg string) {
 			code := tools.RegionCode(reg)
-			row := ui.ButtonBase(c.Key("r-" + reg)).Row().Absolute().Left(0).Right(0).Height(regionRowH).
-				PaddingStart(10).PaddingEnd(10).Gap(8).Radius(9).AlignItems(ui.Center).Label(m.countryName(code))
-			// Held, wherever the pointer is: Pressed is false while it is
-			// outside the row, which a quick drag outruns.
-			_, dy, pressed := row.Dragged()
-			now := c.Now()
-			switch {
-			case pressed && s.regionPress == "":
-				s.regionPress, s.regionPressAt, s.regionFrom, s.regionDragY, s.regionLift = reg, now, idx, dy, false
-			case pressed && s.regionPress == reg:
-				s.regionDragY += dy
+			idxFn := func() int {
+				_ = s.regionVer.Get()
+				return slices.Index(s.regionOrder, reg)
 			}
-			mine := s.regionPress == reg
-			if mine && pressed && !s.regionLift {
-				if abs32(s.regionDragY) >= 4 || now.Sub(s.regionPressAt) >= regionHold {
-					s.regionLift, lifted = true, true
-				} else {
-					c.After(16 * time.Millisecond)
+			mineFn := func() bool { return s.regionPressSig.Get() == reg }
+			draggedFn := func() bool { return mineFn() && s.regionLiftSig.Get() }
+			hot := ui.NewSignal(false)
+			yAnim := ui.NewAnimated(float32(max(0, ui.Untrack(idxFn)))*regionPitch, ui.Animation{Spring: regionMakeWay})
+			targetY := func() (float32, bool, bool) {
+				idx := idxFn()
+				if idx < 0 {
+					return 0, false, false
 				}
-			}
-			dragged := mine && s.regionLift
-			released := mine && !pressed
-			var y float32
-			switch {
-			case dragged && !released:
-				lo, hi := -float32(idx)*regionPitch, float32(n-1-idx)*regionPitch
-				y = row.Jump("y", float32(idx)*regionPitch+rubberBand(s.regionDragY, lo, hi))
-			case dragged:
-				y = row.Spring("y", float32(regionTo())*regionPitch, regionSettle)
-			default:
+				n := len(s.regionOrder)
+				dragged := draggedFn()
+				lifted := liftedFn()
+				if dragged {
+					lo, hi := -float32(idx)*regionPitch, float32(n-1-idx)*regionPitch
+					return float32(idx)*regionPitch + rubberBand(s.regionDragYSig.Get(), lo, hi), true, false
+				}
 				slot := idx
-				if lifted && !mine {
-					from, to := s.regionFrom, regionTo()
+				if lifted && !mineFn() {
+					from, to := s.regionFromSig.Get(), regionTo()
 					switch {
 					case from < idx && idx <= to:
 						slot--
@@ -862,139 +1190,315 @@ func (m *mainUI) sitesDetail(c *ui.Context, running bool) {
 						slot++
 					}
 				}
-				y = row.Spring("y", float32(slot)*regionPitch, regionMakeWay)
+				return float32(slot) * regionPitch, false, true
 			}
-			row.Top(y)
-			if released {
-				commit = commit || dragged
-				if !dragged {
-					s.regionPress = ""
+			type yState struct {
+				y      float32
+				jump   bool
+				settle bool
+			}
+			ui.Watch(func() yState {
+				y, jump, _ := targetY()
+				return yState{y: y, jump: jump}
+			}, func(st, _ yState) {
+				if st.jump {
+					yAnim.Jump(st.y)
+				} else {
+					yAnim.Animate(st.y, ui.Animation{Spring: regionMakeWay})
 				}
+			})
+			upAnim := ui.Spring(func() float32 { return b2f(draggedFn()) }, regionLiftSpring)
+			squashAnim := ui.Spring(func() float32 {
+				_ = yAnim.Get()
+				return min(abs32(yAnim.Velocity())/6000, 0.05)
+			}, regionLiftSpring)
+
+			cursorFn := func() style.CursorShape {
+				if draggedFn() {
+					return style.CursorGrabbing
+				}
+				return style.CursorGrab
 			}
-			// Lifted, it grows a little and casts a shadow, and stretches
-			// along the way it is thrown, settling round as it slows.
-			up := row.Spring("lift", b2f(dragged && !released), regionLiftSpring)
-			v := abs32(row.Velocity("y"))
-			squash := row.Spring("squash", min(v/6000, 0.05), regionLiftSpring)
-			if up > 0.001 || squash > 0.001 {
-				row.Scale(1+0.025*up-squash*0.5, 1+0.025*up+squash).ZIndex(10)
-				row.Shadow(0, 4*up, 14*up, 0, ui.RGBA(0, 0, 0, 0.22*up))
-			}
-			cursor := ui.CursorGrab
-			if dragged && !released {
-				cursor = ui.CursorGrabbing
-			}
-			row.Cursor(cursor)
-			switch {
-			case dragged && !released:
-				row.Background(p.Surface3)
-			case s.regionOpen && s.region == reg:
-				row.Background(p.AccentSoft)
-			case !lifted && row.Hovered():
-				row.Background(p.Surface2)
-			}
-			row.Transition(hoverFade)
+			row := ui.ButtonBase().Key("r-"+reg).Style(
+				style.Direction(style.Horizontal), style.Position(style.Absolute), style.Left(0), style.Right(0),
+				style.Height(regionRowH), style.PaddingStart(10), style.PaddingEnd(10), style.Gap(8), style.Radius(9),
+				style.Align(style.Center), hoverFade,
+				style.Top(yAnim.Get),
+				style.ScaleX(func() float32 { return 1 + 0.025*upAnim.Get() - squashAnim.Get()*0.5 }),
+				style.ScaleY(func() float32 { return 1 + 0.025*upAnim.Get() + squashAnim.Get() }),
+				style.ZIndex(func() int {
+					if upAnim.Get() > 0.001 || squashAnim.Get() > 0.001 {
+						return 10
+					}
+					return 0
+				}),
+				style.Shadow(func() style.BoxShadow {
+					up := upAnim.Get()
+					if up <= 0.001 && squashAnim.Get() <= 0.001 {
+						return style.BoxShadow{}
+					}
+					return style.BoxShadow{X: 0, Y: 4 * up, Blur: 14 * up, Color: style.RGBA(0, 0, 0, 0.22*up)}
+				}),
+				style.Cursor(cursorFn),
+				style.Background(func() style.Color {
+					switch {
+					case draggedFn():
+						return m.cSurface3()
+					case s.regionOpenSig.Get() && s.regionSig.Get() == reg:
+						return m.cAccentSoft()
+					case !liftedFn() && hot.Get():
+						return m.cSurface2()
+					}
+					return style.Color{}
+				}),
+			).Label(m.countryName(code))
+			row.OnHover(hot.Set)
+			row.OnPointer(func(ev ui.PointerEvent) {
+				switch ev.Kind {
+				case ui.PointerPress:
+					if ev.Button != 0 {
+						return
+					}
+					if s.regionHoldStop != nil {
+						s.regionHoldStop()
+						s.regionHoldStop = nil
+					}
+					idx := slices.Index(s.regionOrder, reg)
+					s.regionAnchorY = ev.Window.Y
+					s.regionDragDone = false
+					s.regionPress = reg
+					s.regionFrom = idx
+					s.regionDragY = 0
+					s.regionLift = false
+					s.regionPressSig.Set(reg)
+					s.regionFromSig.Set(idx)
+					s.regionDragYSig.Set(0)
+					s.regionLiftSig.Set(false)
+					s.regionHoldStop = c.After(regionHold, func() {
+						if s.regionPressSig.Peek() == reg && !s.regionLiftSig.Peek() {
+							s.regionLift = true
+							s.regionLiftSig.Set(true)
+						}
+					})
+				case ui.PointerMove:
+					if s.regionPressSig.Peek() != reg {
+						return
+					}
+					dy := ev.Window.Y - s.regionAnchorY
+					s.regionDragY = dy
+					s.regionDragYSig.Set(dy)
+					if !s.regionLiftSig.Peek() && abs32(dy) >= 4 {
+						if s.regionHoldStop != nil {
+							s.regionHoldStop()
+							s.regionHoldStop = nil
+						}
+						s.regionLift = true
+						s.regionLiftSig.Set(true)
+					}
+				case ui.PointerRelease, ui.PointerCancel:
+					if s.regionHoldStop != nil {
+						s.regionHoldStop()
+						s.regionHoldStop = nil
+					}
+					if s.regionPressSig.Peek() == reg {
+						dragged := s.regionLiftSig.Peek()
+						from := s.regionFromSig.Peek()
+						dragY := s.regionDragYSig.Peek()
+						n := len(s.regionOrder)
+						to := max(0, min(n-1, from+int(math.Round(float64(dragY/regionPitch)))))
+						s.regionPress, s.regionLift, s.regionDragY = "", false, 0
+						s.regionPressSig.Set("")
+						s.regionLiftSig.Set(false)
+						s.regionDragYSig.Set(0)
+						if dragged {
+							s.regionDragDone = true
+							m.moveRegion(from, to)
+						}
+					}
+				}
+			})
 			row.Children(func() {
-				ui.Icon(c, icGripVertical).FontSize(11).TextColor(p.Faint).Cursor(cursor).Shrink(0)
-				m.flagSmall(c, code)
-				ui.Text(c, m.countryName(code)).FontSize(13).FontWeight(560).SingleLine().Grow(1).Basis(0).ZIndex(1)
-				ui.Text(c, fmt.Sprint(byRegion[reg].n)).FontSize(11.5).TextColor(p.Faint).FontFeatures("tnum").ZIndex(1)
+				ui.Icon(icGripVertical).Style(style.FontSize(11), style.TextColor(m.cFaint), style.Cursor(cursorFn), style.NoShrink(true))
+				m.flagSmall(code)
+				ui.Text(m.countryName(code)).Style(style.FontSize(13), style.FontWeight(560), style.SingleLine(true), style.Grow(1), style.Basis(0), style.ZIndex(1))
+				ui.Text(func() string {
+					if t := derivedFn().byRegion[reg]; t != nil {
+						return fmt.Sprint(t.n)
+					}
+					return "0"
+				}).Style(style.FontSize(11.5), style.TextColor(m.cFaint), style.FontFeatures("tnum"), style.ZIndex(1))
 			})
-			if row.Clicked() && !dragged {
+			row.OnClick(func() {
+				if s.regionDragDone {
+					s.regionDragDone = false
+					return
+				}
 				pick(tools.CategoryRegion, reg)
-			}
-		}
-		rail.Children(func() {
-			for _, cat := range cats {
-				if cat != tools.CategoryRegion {
-					t := byCat[cat]
-					if cat == tools.CategoryGeneral {
-						t = favoriteTally
-					}
-					item(cat, m.catLabel(cat), t, s.cat == cat, false, 0, nil, func() { pick(cat, "") })
-					continue
-				}
-				item(cat, m.catLabel(cat), byCat[cat], inRegion, regionExpanded, 0, func() {
-					icon := icChevronRight
-					if s.regionOpen {
-						icon = icChevronDown
-					}
-					ui.Icon(c, icon).FontSize(13).TextColor(p.AccentFg).Shrink(0)
-				}, regionToggle)
-				if !regionExpanded {
-					s.regionPress, s.regionLift = "", false
-					continue
-				}
-				fold := ui.Box(c.Key("regions")).Height(max(0, float32(n)*regionPitch-regionGap))
-				if !lifted {
-					fold.Clip() // a lifted row's shadow may pass its edges
-				}
-				fold.Transition(ui.ElementTransition{Enter: &ui.Motion{Collapse: true}, Exit: &ui.Motion{Collapse: true}, Duration: 260 * time.Millisecond, Ease: easeOut})
-				fold.Children(func() {
-					for i, reg := range slices.Clone(s.regionOrder) {
-						regionItem(reg, i)
-					}
-				})
-				if commit {
-					m.moveRegion(s.regionFrom, regionTo())
-					s.regionPress, s.regionLift, s.regionDragY = "", false, 0
-				}
-			}
-		})
-		var of []tools.Site
-		if s.cat == tools.CategoryGeneral {
-			byID := map[string]tools.Site{}
-			for _, st := range s.sites {
-				byID[st.ID] = st
-			}
-			for _, id := range s.favoriteOrder {
-				if st, ok := byID[id]; ok {
-					of = append(of, st)
-				}
-			}
-		} else {
-			for _, st := range s.sites {
-				if tools.SiteCategory(st) == s.cat && (!regionExpanded || tools.SiteRegion(st) == s.region) {
-					of = append(of, st)
-				}
-			}
-		}
-		view := s.cat
-		title := m.catLabel(s.cat)
-		if regionExpanded {
-			view, title = "region-"+s.region, m.countryName(tools.RegionCode(s.region))
-		}
-		ui.Column(c.Key("pane")).Grow(1).Basis(0).MinWidth(0).Gap(10).Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).MinHeight(30).Children(func() {
-				ui.Row(c.Key("title-" + view)).Gap(8).AlignItems(ui.Baseline).Grow(1).MinWidth(0).
-					Transition(ui.ElementTransition{Enter: &ui.Motion{Y: 6}, Duration: 260 * time.Millisecond, Ease: easeOut}).Children(func() {
-					ui.Text(c, title).FontSize(15).FontWeight(650).SingleLine()
-					ui.Text(c, fmt.Sprint(len(of))).FontSize(12.5).TextColor(p.Faint).FontFeatures("tnum")
-				})
-				if median > 0 {
-					ui.Text(c, locales.ConnectivityMedian(fmt.Sprint(median))).FontSize(12).TextColor(p.Faint).SingleLine().Shrink(0).ContentTransition(numRoll)
-				}
-				if m.iconButton(c, "manage", icCirclePlus, locales.ConnectivityManage()).Clicked() {
-					s.manage, s.tab, s.custErr = true, 0, ""
-				}
-				if m.spinButton(c, "retest", icRefreshCw, locales.CommonRetest(), s.sitesBusy).Disabled(!running).Clicked() {
-					m.testCtySites()
-				}
 			})
-			ui.Column(c.Key("cat-" + view)).Transition(revealIn).Children(func() {
-				card := func(st tools.Site, box ui.Element) {
-					m.siteCard(c, st, slowest, box)
-				}
-				switch {
-				case s.cat == tools.CategoryGeneral && len(of) == 0:
-					m.empty(c, locales.ConnectivityFavEmpty(), nil)
-				case s.cat == tools.CategoryGeneral:
-					m.favoriteGrid(c, of, card)
-				default:
-					m.siteGrid(c, "sites-"+view, len(of), func(i int) any { return of[i].ID }, func(i int, box ui.Element) {
-						card(of[i], box)
+		}
+
+		rail.Children(func() {
+			catsKey := func() string {
+				_ = s.sitesVer.Get()
+				return strings.Join(tools.SiteCategories(s.sites), "|")
+			}
+			ui.DynamicOn(catsKey, func(_ string) {
+				cats := append([]string{tools.CategoryGeneral}, tools.SiteCategories(s.sites)...)
+				for _, cat := range cats {
+					cat := cat
+					if cat != tools.CategoryRegion {
+						tFn := func() *siteTally {
+							d := derivedFn()
+							if cat == tools.CategoryGeneral {
+								return d.favorite
+							}
+							return d.byCat[cat]
+						}
+						item(cat, m.catLabel(cat), tFn, func() bool { return s.catSig.Get() == cat }, nil, 0, nil, func() { pick(cat, "") })
+						continue
+					}
+					item(cat, m.catLabel(cat), func() *siteTally { return derivedFn().byCat[cat] }, inRegionFn, regionExpandedFn, 0, func() {
+						ui.Icon(func() *ui.SVG {
+							if s.regionOpenSig.Get() {
+								return icChevronDown
+							}
+							return icChevronRight
+						}).Style(style.FontSize(13), style.TextColor(m.cAccentFg), style.NoShrink(true))
+					}, regionToggle)
+					ui.Show(regionExpandedFn, func() {
+						fold := ui.Box().Key("regions").Style(
+							style.Height(func() float32 {
+								_ = s.regionVer.Get()
+								return max(0, float32(len(s.regionOrder))*regionPitch-regionGap)
+							}),
+							style.When(func() bool { return !liftedFn() }, style.Overflow(style.Clip)),
+							style.Enter(style.Opacity(0), style.Collapse(true)),
+							style.Exit(style.Opacity(0), style.Collapse(true)),
+							ui.Animate(&ui.Transition{Position: true, Size: true, Colors: true, Shadow: true, Opacity: true, Animation: ui.Animation{Duration: 260 * time.Millisecond, Ease: easeOut}}),
+						)
+						fold.Children(func() {
+							ui.For(func() []string {
+								_ = s.regionVer.Get()
+								return slices.Clone(s.regionOrder)
+							}, func(reg string) string { return reg }, func(reg string) {
+								regionItem(reg)
+							})
+						})
 					})
 				}
+			})
+		})
+
+		viewSitesSnapshot := func() (of []tools.Site, view, title string) {
+			cat := s.catSig.Peek()
+			reg := s.regionSig.Peek()
+			regOpen := s.regionOpenSig.Peek()
+			regExp := cat == tools.CategoryRegion && regOpen
+			if cat == tools.CategoryGeneral {
+				byID := map[string]tools.Site{}
+				for _, st := range s.sites {
+					byID[st.ID] = st
+				}
+				for _, id := range s.favoriteOrder {
+					if st, ok := byID[id]; ok {
+						of = append(of, st)
+					}
+				}
+			} else {
+				for _, st := range s.sites {
+					if tools.SiteCategory(st) == cat && (!regExp || tools.SiteRegion(st) == reg) {
+						of = append(of, st)
+					}
+				}
+			}
+			view = cat
+			title = m.catLabel(cat)
+			if regExp {
+				view, title = "region-"+reg, m.countryName(tools.RegionCode(reg))
+			}
+			return
+		}
+		viewSites := func() (of []tools.Site, view, title string) {
+			_ = s.sitesVer.Get()
+			_ = s.catSig.Get()
+			_ = s.regionSig.Get()
+			_ = s.regionOpenSig.Get()
+			return viewSitesSnapshot()
+		}
+		viewKeyFn := func() string {
+			of, view, _ := viewSites()
+			cat := s.catSig.Get()
+			if cat == tools.CategoryGeneral {
+				if len(of) == 0 {
+					return "general#empty"
+				}
+				return "general#list"
+			}
+			return fmt.Sprintf("%s#%d#%d", view, len(of), s.sitesVer.Get())
+		}
+
+		ui.Column().Key("pane").Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Gap(10)).Children(func() {
+			ui.Row().Style(style.Gap(8), style.Align(style.Center), style.MinHeight(30)).Children(func() {
+				titleKey := func() string {
+					_, view, _ := viewSites()
+					return view
+				}
+				ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+					ui.DynamicOn(titleKey, func(view string) {
+						of, _, title := viewSitesSnapshot()
+						ui.Row().Key("title-"+view).Style(
+							style.Gap(8), style.Align(style.Baseline), style.MinWidth(0),
+							style.Enter(style.Y(6), style.Opacity(0)),
+							ui.Animate(&ui.Transition{Position: true, Size: true, Colors: true, Shadow: true, Pose: true, Opacity: true, Animation: ui.Animation{Duration: 260 * time.Millisecond, Ease: easeOut}}),
+						).Children(func() {
+							ui.Text(title).Style(style.FontSize(15), style.FontWeight(650), style.SingleLine(true))
+							ui.Text(func() string {
+								cur, _, _ := viewSites()
+								return fmt.Sprint(len(cur))
+							}).Style(style.FontSize(12.5), style.TextColor(m.cFaint), style.FontFeatures("tnum"))
+						})
+						_ = of
+					})
+				})
+				ui.Show(func() bool { return derivedFn().median > 0 }, func() {
+					ui.Text(func() string {
+						return locales.ConnectivityMedian(fmt.Sprint(derivedFn().median))
+					}).Style(style.FontSize(12), style.TextColor(m.cFaint), style.SingleLine(true), style.NoShrink(true)).ContentTransition(numRoll)
+				})
+				m.iconButton("manage", icCirclePlus, locales.ConnectivityManage).OnClick(func() {
+					s.manage, s.tab, s.custErr = true, 0, ""
+					s.manageSig.Set(true)
+					s.tabSig.Set(0)
+					s.custErrSig.Set("")
+				})
+				m.spinButton("retest", icRefreshCw, locales.CommonRetest, func() bool {
+					_ = m.ctySitesVer()
+					_ = m.ctyRoundsVer()
+					return s.sitesBusy
+				}).Disabled(func() bool { return !runningFn() }).OnClick(func() {
+					m.testCtySites()
+				})
+			})
+			ui.DynamicOn(viewKeyFn, func(vk string) {
+				of, view, _ := viewSitesSnapshot()
+				ui.Column().Key("cat-" + view).Style(revealIn).Children(func() {
+					card := func(st tools.Site, box ui.Element) {
+						m.siteCard(st, func() int { return derivedFn().slowest }, box)
+					}
+					switch vk {
+					case "general#empty":
+						m.empty(locales.ConnectivityFavEmpty, nil)
+					case "general#list":
+						m.favoriteGrid(func() []tools.Site {
+							items, _, _ := viewSites()
+							return items
+						}, card)
+					default:
+						m.siteGrid("sites-"+view, len(of), func(i int) any { return of[i].ID }, func(i int, box ui.Element) {
+							card(of[i], box)
+						})
+					}
+				})
 			})
 		})
 	})
@@ -1005,125 +1509,183 @@ func (m *mainUI) sitesDetail(c *ui.Context, running bool) {
 // unlockDetail shows the service checks by kind of service, each with
 // what it found, where, and the proxy the rules sent it through, which
 // may differ from one service to the next.
-func (m *mainUI) unlockDetail(c *ui.Context, running bool) {
-	s, p := &m.cty, m.pal
+func (m *mainUI) unlockDetail(running any) {
+	s := m.cty.ensure()
+	runningFn := func() bool { return readBool(running) }
 	looks := map[string]struct {
 		icon *ui.SVG
 		tone string
 	}{"yes": {icCheckCircle2, "success"}, "partial": {icMinusCircle, "warning"}, "no": {icXCircle, "danger"}, "failed": {icHelpCircle, ""}, "pending": {icCircleDashed, ""}, "checking": {icLoader2, ""}}
-	var at time.Time
-	for _, u := range s.unlocks {
-		if r, ok := s.results[u.ID]; ok {
-			if t, err := time.Parse(time.RFC3339, r.At); err == nil && t.After(at) {
-				at = t
-			}
+	whenText := func() string {
+		_ = m.ctyUnlocksVer()
+		if len(s.checking) > 0 {
+			return ""
 		}
-	}
-	ui.Row(c).Gap(8).AlignItems(ui.Center).MinHeight(30).Children(func() {
-		when := ""
-		if len(s.checking) == 0 && !at.IsZero() {
-			when = m.relTime(at)
-		}
-		ui.Text(c, when).FontSize(12).TextColor(p.Faint).SingleLine().Grow(1)
-		if m.iconButton(c, "choose", icSlidersHorizontal, locales.UnlockManage()).Clicked() {
-			s.unlockMgr = true
-		}
-		if m.spinButton(c, "check", icRefreshCw, locales.UnlockCheckAll(), len(s.checking) > 0).Disabled(!running).Clicked() {
-			m.checkUnlock(nil)
-		}
-	})
-	for _, g := range tools.UnlockGroups {
-		var items []tools.Unlock
+		var at time.Time
 		for _, u := range s.unlocks {
-			if u.Group == g {
-				items = append(items, u)
+			if r, ok := s.results[u.ID]; ok {
+				if t, err := time.Parse(time.RFC3339, r.At); err == nil && t.After(at) {
+					at = t
+				}
 			}
 		}
-		if len(items) == 0 {
-			continue
+		if at.IsZero() {
+			return ""
 		}
-		ui.Column(c.Key("group-" + g)).Gap(8).Transition(listRow).Children(func() {
-			ui.Text(c, m.unlockGroupLabel(g)).FontSize(12).FontWeight(600).TextColor(p.TextMuted).PaddingStart(2)
-			m.cardGridOf(c, "unlock-"+g, 250, len(items), func(i int) any { return items[i].ID }, func(i int) {
-				it := items[i]
-				r, has := s.results[it.ID]
-				state := "pending"
-				if has {
-					state = r.Status
+		return m.relTime(at)
+	}
+	ui.Row().Style(style.Gap(8), style.Align(style.Center), style.MinHeight(30)).Children(func() {
+		ui.Text(whenText).Style(style.FontSize(12), style.TextColor(m.cFaint), style.SingleLine(true), style.Grow(1))
+		m.iconButton("choose", icSlidersHorizontal, locales.UnlockManage).OnClick(func() {
+			s.unlockMgr = true
+			s.unlockMgrSig.Set(true)
+		})
+		m.spinButton("check", icRefreshCw, locales.UnlockCheckAll, func() bool {
+			_ = m.ctyUnlocksVer()
+			return len(s.checking) > 0
+		}).Disabled(func() bool { return !runningFn() }).OnClick(func() {
+			m.checkUnlock(nil)
+		})
+	})
+	unlockListKey := func() string {
+		_ = m.ctyUnlocksVer()
+		var ids []string
+		for _, u := range s.unlocks {
+			ids = append(ids, u.ID)
+		}
+		return strings.Join(ids, ",")
+	}
+	ui.DynamicOn(unlockListKey, func(_ string) {
+		for _, g := range tools.UnlockGroups {
+			var items []tools.Unlock
+			for _, u := range s.unlocks {
+				if u.Group == g {
+					items = append(items, u)
 				}
-				if s.checking[it.ID] {
-					state = "checking"
-				}
-				l := looks[state]
-				if l.icon == nil {
-					l = looks["pending"]
-				}
-				row := ui.Row(c).Grow(1).MinHeight(58).Padding(10, 10, 10, 14).Gap(10).Radius(tileRadius).Background(p.Card).AlignItems(ui.Center)
-				hot := row.Hovered()
-				row.Children(func() {
-					m.logo(c, cmp.Or(it.Site, it.ID), it.Name, 26)
-					ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(1).Children(func() {
-						ui.Text(c, m.unlockName(it)).FontSize(13).FontWeight(600).SingleLine()
-						// What it found besides, and the proxy it went through.
-						var sub []string
-						if has && state != "checking" {
-							if d := unlockDetailText(r.Detail); d != "" {
-								sub = append(sub, d)
-							}
-							if r.Via != "" {
-								sub = append(sub, locales.UnlockVia(r.Via))
-							}
+			}
+			if len(items) == 0 {
+				continue
+			}
+			ui.Column().Key("group-"+g).Style(style.Gap(8), listRow).Children(func() {
+				ui.Text(m.unlockGroupLabel(g)).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(style.Palette.TextMuted), style.PaddingStart(2))
+				cardGridItems(m, "unlock-"+g, 250, items, func(it tools.Unlock) string { return it.ID }, func(it tools.Unlock) {
+					infoFn := func() (state string, r unlockResult, has bool) {
+						_ = m.ctyUnlocksVer()
+						r, has = s.results[it.ID]
+						state = "pending"
+						if has {
+							state = r.Status
 						}
-						if len(sub) > 0 {
-							line := strings.Join(sub, " · ")
-							ui.Text(c, line).FontSize(11.5).TextColor(p.TextMuted).SingleLine().Tooltip(line)
+						if s.checking[it.ID] {
+							state = "checking"
 						}
-					})
-					if has && r.Region != "" && state != "checking" {
-						ui.Row(c).Gap(5).AlignItems(ui.Center).Shrink(0).Children(func() {
-							reg := strings.ToUpper(r.Region)
-							if len(reg) == 3 && reg != "HKD" && reg != "USD" && reg != "EUR" && reg != "JPY" && reg != "CNY" {
-								// Some checks name the region in three letters.
-								if two := iso2(reg); two != "" {
-									reg = two
+						return
+					}
+					hot := ui.NewSignal(false)
+					row := ui.Row().Style(style.Grow(1), style.MinHeight(58), style.Padding(10, 10, 10, 14), style.Gap(10), style.Radius(tileRadius), style.Background(m.cCard), style.Align(style.Center))
+					row.OnHover(hot.Set)
+					row.Children(func() {
+						m.logo(cmp.Or(it.Site, it.ID), it.Name, 26)
+						ui.Column().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Gap(1)).Children(func() {
+							ui.Text(m.unlockName(it)).Style(style.FontSize(13), style.FontWeight(600), style.SingleLine(true))
+							subFn := func() string {
+								state, r, has := infoFn()
+								var sub []string
+								if has && state != "checking" {
+									if d := unlockDetailText(r.Detail); d != "" {
+										sub = append(sub, d)
+									}
+									if r.Via != "" {
+										sub = append(sub, locales.UnlockVia(r.Via))
+									}
 								}
+								return strings.Join(sub, " · ")
 							}
-							if len(reg) == 2 {
-								m.flagMasked(c, reg, !m.reveal())
-							}
-							if !m.reveal() {
-								reg = "••"
-							}
-							ui.Text(c, reg).FontSize(12.5).TextColor(p.TextMuted).ContentTransition(maskRoll(m.reveal()))
+							ui.Show(func() bool { return subFn() != "" }, func() {
+								ui.Text(subFn).Style(style.FontSize(11.5), style.TextColor(style.Palette.TextMuted), style.SingleLine(true)).Tooltip(subFn)
+							})
 						})
-					}
-					bg, fg := p.Surface3, p.Text2
-					switch l.tone {
-					case "success":
-						bg, fg = p.SuccessSoft, p.Success
-					case "warning":
-						bg, fg = p.WarningSoft, p.Warning
-					case "danger":
-						bg, fg = p.DangerSoft, p.Danger
-					}
-					badge := ui.Row(c.Key("badge")).Height(22).Padding(0, 8).Gap(5).Radius(11).Background(bg).AlignItems(ui.Center).Shrink(0)
-					badge.Transition(ui.ElementTransition{Colors: true, Duration: 200 * time.Millisecond})
-					badge.Children(func() {
-						icon := ui.Icon(c, l.icon).FontSize(12).TextColor(fg)
-						if state == "checking" {
-							icon.Rotate(360 * badge.Loop("spin", time.Second, ui.Linear))
+						ui.Show(func() bool {
+							state, r, has := infoFn()
+							return has && r.Region != "" && state != "checking"
+						}, func() {
+							regFn := func() string {
+								_, r, _ := infoFn()
+								reg := strings.ToUpper(r.Region)
+								if len(reg) == 3 && reg != "HKD" && reg != "USD" && reg != "EUR" && reg != "JPY" && reg != "CNY" {
+									if two := iso2(reg); two != "" {
+										reg = two
+									}
+								}
+								return reg
+							}
+							ui.Row().Style(style.Gap(5), style.Align(style.Center), style.NoShrink(true)).Children(func() {
+								ui.Show(func() bool { return len(regFn()) == 2 }, func() {
+									m.flagMasked(regFn, func() bool { return !m.reveal() })
+								})
+								ui.Text(func() string {
+									if !m.reveal() {
+										return "••"
+									}
+									return regFn()
+								}).Style(style.FontSize(12.5), style.TextColor(style.Palette.TextMuted)).ContentTransition(maskRoll(false))
+							})
+						})
+						lookFn := func() (style.Color, style.Color, *ui.SVG, string) {
+							p := m.palette()
+							st, _, _ := infoFn()
+							l := looks[st]
+							if l.icon == nil {
+								l = looks["pending"]
+							}
+							bg, fg := p.Surface3, p.Text2
+							switch l.tone {
+							case "success":
+								bg, fg = p.SuccessSoft, p.Success
+							case "warning":
+								bg, fg = p.WarningSoft, p.Warning
+							case "danger":
+								bg, fg = p.DangerSoft, p.Danger
+							}
+							return bg, fg, l.icon, st
 						}
-						ui.Text(c, m.T("unlock."+state)).FontSize(11.5).FontWeight(600).TextColor(fg).SingleLine()
+						bgAnim := ui.AnimateColorTo(func() style.Color { bg, _, _, _ := lookFn(); return bg }, ui.Animation{Duration: 200 * time.Millisecond})
+						fgAnim := ui.AnimateColorTo(func() style.Color { _, fg, _, _ := lookFn(); return fg }, ui.Animation{Duration: 200 * time.Millisecond})
+						spin := ui.Loop(time.Second, ui.Linear)
+						badge := ui.Row().Key("badge").Style(
+							style.Height(22), style.Padding(0, 8), style.Gap(5), style.Radius(11),
+							style.Background(bgAnim.Get), style.Align(style.Center), style.NoShrink(true),
+							ui.Animate(&ui.Transition{Colors: true, Animation: ui.Animation{Duration: 200 * time.Millisecond}}),
+						)
+						badge.Children(func() {
+							ui.Icon(func() *ui.SVG { _, _, ic, _ := lookFn(); return ic }).Style(
+								style.FontSize(12), style.TextColor(fgAnim.Get),
+								style.Rotate(func() float32 {
+									st, _, _ := infoFn()
+									if st == "checking" {
+										return 360 * spin.Get()
+									}
+									return 0
+								}),
+							)
+							ui.Text(func() string {
+								st, _, _ := infoFn()
+								return m.T("unlock." + st)
+							}).Style(style.FontSize(11.5), style.FontWeight(600), style.TextColor(fgAnim.Get), style.SingleLine(true))
+						})
+						showOp := ui.AnimateTo(func() float32 { return b2f(hot.Get()) }, ui.Animation{Duration: 120 * time.Millisecond})
+						retest := m.iconButton("retest", icRefreshCw, locales.CommonRetest).Disabled(func() bool {
+							st, _, _ := infoFn()
+							return st == "checking" || !runningFn()
+						}).Style(style.Opacity(showOp.Get))
+						retest.OnClick(func() {
+							m.checkUnlock([]string{it.ID})
+						})
 					})
-					retest := m.iconButton(c, "retest", icRefreshCw, locales.CommonRetest()).Disabled(state == "checking" || !running)
-					retest.Opacity(retest.AnimateTo("show", b2f(hot), ui.Animation{Duration: 120 * time.Millisecond}))
-					if retest.Clicked() {
-						m.checkUnlock([]string{it.ID})
-					}
 				})
 			})
-		})
-	}
+		}
+	})
 }
 
 // iso2 turns the three-letter country codes some checks give into the two
@@ -1140,14 +1702,18 @@ func iso2(code string) string {
 
 // exitDetail sets the addresses side by side, a value Cloudflare shares
 // with the sites abroad said as such.
-func (m *mainUI) exitDetail(c *ui.Context, running bool) {
-	s, p := &m.cty, m.pal
-	ui.Row(c).Gap(8).AlignItems(ui.Center).MinHeight(30).Children(func() {
-		ui.Spacer(c)
-		loading := slices.ContainsFunc(exitViews, func(v string) bool { return s.ips[v] != nil && s.ips[v].loading })
-		if m.spinButton(c, "reload", icRefreshCw, locales.CommonRefresh(), loading).Disabled(!running).Clicked() {
-			m.loadExitIPs()
+func (m *mainUI) exitDetail(running any) {
+	s := m.cty.ensure()
+	runningFn := func() bool { return readBool(running) }
+	ui.Row().Style(style.Gap(8), style.Align(style.Center), style.MinHeight(30)).Children(func() {
+		ui.Spacer()
+		loadingFn := func() bool {
+			_ = m.ctyIpsVer()
+			return slices.ContainsFunc(exitViews, func(v string) bool { return s.ips[v] != nil && s.ips[v].loading })
 		}
+		m.spinButton("reload", icRefreshCw, locales.CommonRefresh, loadingFn).Disabled(func() bool { return !runningFn() }).OnClick(func() {
+			m.loadExitIPs()
+		})
 	})
 	info := func(v string) *tools.IPInfo {
 		if e := s.ips[v]; e != nil {
@@ -1155,93 +1721,122 @@ func (m *mainUI) exitDetail(c *ui.Context, running bool) {
 		}
 		return nil
 	}
-	abroad := info("global")
-	type row struct {
-		name string
-		cell func(v string, in *tools.IPInfo)
-		same func(a, b *tools.IPInfo) bool
-	}
 	asn := func(in *tools.IPInfo) string {
 		if in.ASN == "" {
 			return "—"
 		}
 		return "AS" + strings.TrimPrefix(in.ASN, "AS")
 	}
+	type row struct {
+		name func() string
+		cell func(v string, in *tools.IPInfo)
+		same func(a, b *tools.IPInfo) bool
+	}
 	rows := []row{
-		{locales.ConnectivityPlace(), func(v string, in *tools.IPInfo) {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).MinWidth(0).Children(func() {
-				m.flag(c, in.CountryCode, !m.reveal())
+		{locales.ConnectivityPlace, func(v string, in *tools.IPInfo) {
+			ui.Row().Style(style.Gap(8), style.Align(style.Center), style.MinWidth(0)).Children(func() {
+				m.flag(in.CountryCode, func() bool { return !m.reveal() })
 				place := in.Country
 				if in.City != "" && in.City != in.Country {
 					place += " · " + in.City
 				}
-				ui.Text(c, m.ctyMask(cmp.Or(place, "—"))).ContentTransition(maskRoll(m.reveal())).FontSize(13).FontWeight(600).SingleLine().Shrink(1)
+				ui.Text(func() string { return m.ctyMask(cmp.Or(place, "—")) }).ContentTransition(maskRoll(false)).Style(style.FontSize(13), style.FontWeight(600), style.SingleLine(true), style.Shrink(1))
 			})
 		}, func(a, b *tools.IPInfo) bool { return a.Country == b.Country && a.City == b.City }},
-		{"IP", func(v string, in *tools.IPInfo) {
-			t := ui.Text(c, m.ctyMask(in.IP)).ContentTransition(maskRoll(m.reveal())).FontSize(13).Font("ui-monospace").SingleLine().Shrink(1)
-			if m.reveal() {
-				t.Selectable()
-			}
+		{func() string { return "IP" }, func(v string, in *tools.IPInfo) {
+			ui.Show(m.reveal, func() {
+				ui.Text(in.IP).ContentTransition(maskRoll(false)).Style(style.FontSize(13), style.Font("ui-monospace"), style.SingleLine(true), style.Shrink(1)).Selectable()
+			}, func() {
+				ui.Text(func() string { return m.ctyMask(in.IP) }).ContentTransition(maskRoll(false)).Style(style.FontSize(13), style.Font("ui-monospace"), style.SingleLine(true), style.Shrink(1))
+			})
 		}, func(a, b *tools.IPInfo) bool { return a.IP == b.IP }},
-		{locales.HomeIsp(), func(v string, in *tools.IPInfo) {
-			ui.Text(c, m.ctyMask(cmp.Or(in.ISP, "—"))).ContentTransition(maskRoll(m.reveal())).FontSize(13).SingleLine().Shrink(1)
+		{locales.HomeIsp, func(v string, in *tools.IPInfo) {
+			ui.Text(func() string { return m.ctyMask(cmp.Or(in.ISP, "—")) }).ContentTransition(maskRoll(false)).Style(style.FontSize(13), style.SingleLine(true), style.Shrink(1))
 		}, func(a, b *tools.IPInfo) bool { return a.ISP == b.ISP }},
-		{"ASN", func(v string, in *tools.IPInfo) {
-			ui.Text(c, m.ctyMask(asn(in))).ContentTransition(maskRoll(m.reveal())).FontSize(13).SingleLine()
+		{func() string { return "ASN" }, func(v string, in *tools.IPInfo) {
+			ui.Text(func() string { return m.ctyMask(asn(in)) }).ContentTransition(maskRoll(false)).Style(style.FontSize(13), style.SingleLine(true))
 		}, func(a, b *tools.IPInfo) bool { return asn(a) == asn(b) }},
-		{locales.IpqQuality(), func(v string, in *tools.IPInfo) {
-			m.ipQualityBadges(c, in.IP, !m.reveal())
+		{locales.IpqQuality, func(v string, in *tools.IPInfo) {
+			m.ipQualityBadges(in.IP, func() bool { return !m.reveal() })
 		}, func(a, b *tools.IPInfo) bool { return a.IP == b.IP }},
-		{locales.ConnectivityColo(), func(v string, in *tools.IPInfo) {
-			ui.Text(c, m.ctyMask(cmp.Or(in.Colo, "—"))).ContentTransition(maskRoll(m.reveal())).FontSize(13).SingleLine()
+		{locales.ConnectivityColo, func(v string, in *tools.IPInfo) {
+			ui.Text(func() string { return m.ctyMask(cmp.Or(in.Colo, "—")) }).ContentTransition(maskRoll(false)).Style(style.FontSize(13), style.SingleLine(true))
 		}, nil},
 	}
-	ui.Column(c).Padding(4, 18).Radius(tileRadius).Background(p.Card).Children(func() {
+	ui.Column().Style(style.Padding(4, 18), style.Radius(tileRadius), style.Background(m.cCard)).Children(func() {
 		line := func(key string, name func(), cells func(i int, v string)) {
-			ui.Row(c.Key(key)).Gap(20).MinHeight(44).AlignItems(ui.Center).Children(func() {
-				ui.Row(c).Width(110).Shrink(0).Children(name)
+			ui.Row().Key(key).Style(style.Gap(20), style.MinHeight(44), style.Align(style.Center)).Children(func() {
+				ui.Row().Style(style.Width(110), style.NoShrink(true)).Children(name)
 				for i, v := range exitViews {
-					ui.Row(c.Key(v)).Grow(1).Basis(0).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() { cells(i, v) })
+					i, v := i, v
+					ui.Row().Key(v).Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Gap(8), style.Align(style.Center)).Children(func() { cells(i, v) })
 				}
 			})
 		}
 		line("head", func() {}, func(i int, v string) {
-			ui.Text(c, m.T("connectivity.view."+v)).FontSize(12.5).FontWeight(650).SingleLine().Grow(1)
-			if in := info(v); in != nil && in.Source != "" && in.Source != m.T("connectivity.view."+v) {
-				ui.Text(c, in.Source).FontSize(11.5).TextColor(p.Faint).SingleLine()
+			ui.Text(func() string { return m.T("connectivity.view." + v) }).Style(style.FontSize(12.5), style.FontWeight(650), style.SingleLine(true), style.Grow(1))
+			sourceFn := func() string {
+				_ = m.ctyIpsVer()
+				if in := info(v); in != nil && in.Source != "" && in.Source != m.T("connectivity.view."+v) {
+					return in.Source
+				}
+				return ""
 			}
+			ui.Show(func() bool { return sourceFn() != "" }, func() {
+				ui.Text(sourceFn).Style(style.FontSize(11.5), style.TextColor(m.cFaint), style.SingleLine(true))
+			})
 		})
 		for ri, r := range rows {
-			ui.Box(c.Key(fmt.Sprint("rule", ri))).Height(1).Background(p.Border)
+			ri, r := ri, r
+			ui.Box().Key(fmt.Sprint("rule", ri)).Style(style.Height(1), style.Background(style.Palette.Border))
 			line(fmt.Sprint("row", ri), func() {
-				ui.Text(c, r.name).FontSize(12.5).TextColor(p.TextMuted).SingleLine()
+				ui.Text(r.name).Style(style.FontSize(12.5), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
 			}, func(i int, v string) {
-				e := s.ips[v]
-				in := info(v)
-				ui.Row(c.Key(func() string {
+				cellKeyFn := func() string {
+					_ = m.ctyIpsVer()
+					e := s.ips[v]
+					in := info(v)
+					abroad := info("global")
 					switch {
 					case e == nil || (e.loading && in == nil):
 						return "loading"
 					case in == nil:
-						return "err"
-					}
-					return "info"
-				}())).Grow(1).MinWidth(0).Gap(8).AlignItems(ui.Center).Transition(revealIn).Children(func() {
-					switch {
-					case e == nil || (e.loading && in == nil):
-						m.skeleton(c, 14).Width(90)
-					case in == nil:
-						if ri == 0 {
-							ui.Text(c, cmp.Or(e.err, "—")).FontSize(12).TextColor(p.Faint).SingleLine().Tooltip(e.err)
-						} else {
-							ui.Text(c, "—").FontSize(13).TextColor(p.Faint)
-						}
+						return "err:" + cmp.Or(e.err, "—")
 					case v == "cloudflare" && abroad != nil && r.same != nil && r.same(in, abroad):
-						ui.Text(c, locales.ConnectivitySameAsGlobal()).FontSize(12.5).TextColor(p.Faint).SingleLine()
-					default:
-						r.cell(v, in)
+						return "same"
 					}
+					return "info:" + in.IP + ":" + in.Colo
+				}
+				ui.DynamicOn(cellKeyFn, func(k string) {
+					state := "info"
+					switch {
+					case k == "loading":
+						state = "loading"
+					case strings.HasPrefix(k, "err:"):
+						state = "err"
+					case k == "same":
+						state = "same"
+					}
+					ui.Row().Key(state).Style(style.Grow(1), style.MinWidth(0), style.Gap(8), style.Align(style.Center), revealIn).Children(func() {
+						e := s.ips[v]
+						in := info(v)
+						switch state {
+						case "loading":
+							m.skeleton(14).Style(style.Width(90))
+						case "err":
+							if ri == 0 && e != nil {
+								ui.Text(cmp.Or(e.err, "—")).Style(style.FontSize(12), style.TextColor(m.cFaint), style.SingleLine(true)).Tooltip(e.err)
+							} else {
+								ui.Text("—").Style(style.FontSize(13), style.TextColor(m.cFaint))
+							}
+						case "same":
+							ui.Text(locales.ConnectivitySameAsGlobal).Style(style.FontSize(12.5), style.TextColor(m.cFaint), style.SingleLine(true))
+						default:
+							if in != nil {
+								r.cell(v, in)
+							}
+						}
+					})
 				})
 			})
 		}
@@ -1251,14 +1846,15 @@ func (m *mainUI) exitDetail(c *ui.Context, running bool) {
 // ---- Speed ----
 
 func (m *mainUI) startSpeed() {
-	s, a := &m.cty, m.a
+	s, a := m.cty.ensure(), m.a
 	proxy := a.proxyURL()
 	if proxy == "" {
-		m.notices = append(m.notices, Notice{Level: "error", Message: locales.SpeedFailed(), Detail: tr(a, "noRuntime")})
+		m.notice(Notice{Level: "error", Message: locales.SpeedFailed(), Detail: tr(a, "noRuntime")})
 		return
 	}
 	ctx, cancel := context.WithTimeout(a.ctx, 45*time.Second)
 	s.speedBusy, s.speedStop = true, cancel
+	s.bumpSpeed()
 	via, win := s.exit, m.window()
 	last := time.Time{}
 	go func() {
@@ -1273,108 +1869,166 @@ func (m *mainUI) startSpeed() {
 			if sm.Phase == "done" {
 				a.saveUICache(func(c *uiCache) { c.Speed = r })
 			}
-			win.Update(func() { s.speed = r })
+			win.Update(func() {
+				s.speed = r
+				s.bumpSpeed()
+			})
 		})
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			m.notice(Notice{Level: "error", Message: locales.SpeedFailed(), Detail: ctx.Err().Error()})
 		}
-		win.Update(func() { s.speedBusy, s.speedStop = false, nil })
+		win.Update(func() {
+			s.speedBusy, s.speedStop = false, nil
+			s.bumpSpeed()
+		})
 	}()
 }
 
-func (m *mainUI) speedDetail(c *ui.Context, running bool) {
-	s, p := &m.cty, m.pal
-	phase := "done"
-	if s.speedBusy && s.speed != nil {
-		phase = s.speed.Phase
+func (m *mainUI) speedDetail(running any) {
+	s := m.cty.ensure()
+	runningFn := func() bool { return readBool(running) }
+	phaseFn := func() string {
+		_ = m.ctySpeedVer()
+		if s.speedBusy && s.speed != nil {
+			return s.speed.Phase
+		}
+		return "done"
 	}
-	r := s.speed
-	ui.Row(c).Gap(8).AlignItems(ui.Center).MinHeight(30).Children(func() {
-		var parts []string
-		switch {
-		case r == nil:
-			parts = append(parts, locales.SpeedHint())
-		case r.Error != "":
-		default:
-			if r.Via != "" {
-				parts = append(parts, locales.UnlockVia(r.Via))
+	ui.Row().Style(style.Gap(8), style.Align(style.Center), style.MinHeight(30)).Children(func() {
+		errFn := func() string {
+			_ = m.ctySpeedVer()
+			if s.speed != nil {
+				return s.speed.Error
 			}
-			if r.Colo != "" {
-				parts = append(parts, "Cloudflare "+r.Colo)
+			return ""
+		}
+		partsFn := func() string {
+			_ = m.ctySpeedVer()
+			r := s.speed
+			var parts []string
+			switch {
+			case r == nil:
+				parts = append(parts, locales.SpeedHint())
+			case r.Error != "":
+			default:
+				if r.Via != "" {
+					parts = append(parts, locales.UnlockVia(r.Via))
+				}
+				if r.Colo != "" {
+					parts = append(parts, "Cloudflare "+r.Colo)
+				}
+				if !s.speedBusy && !r.At.IsZero() {
+					parts = append(parts, m.relTime(r.At))
+				}
+				if r.Bytes > 0 {
+					parts = append(parts, locales.SpeedUsed(fmt.Sprint(int(math.Round(float64(r.Bytes)/1048576)))))
+				}
 			}
-			if !s.speedBusy && !r.At.IsZero() {
-				parts = append(parts, m.relTime(r.At))
+			return strings.Join(parts, " · ")
+		}
+		ui.Show(func() bool { return errFn() != "" }, func() {
+			ui.Text(errFn).Style(style.FontSize(12), style.TextColor(style.Palette.Danger), style.SingleLine(true), style.Grow(1)).Tooltip(errFn)
+		}, func() {
+			ui.Text(partsFn).Style(style.FontSize(12), style.TextColor(m.cFaint), style.SingleLine(true), style.Grow(1))
+		})
+		ui.Show(func() bool {
+			_ = m.ctySpeedVer()
+			return s.speedBusy
+		}, func() {
+			m.button("stop", locales.SpeedStop, icSquare, "").OnClick(func() {
+				if s.speedStop != nil {
+					s.speedStop()
+				}
+			})
+		}, func() {
+			labelFn := func() string {
+				_ = m.ctySpeedVer()
+				if s.speed != nil {
+					return locales.SpeedAgain()
+				}
+				return locales.SpeedStart()
 			}
-			if r.Bytes > 0 {
-				parts = append(parts, locales.SpeedUsed(fmt.Sprint(int(math.Round(float64(r.Bytes)/1048576)))))
-			}
-		}
-		if r != nil && r.Error != "" {
-			ui.Text(c, r.Error).FontSize(12).TextColor(p.Danger).SingleLine().Grow(1).Tooltip(r.Error)
-		} else {
-			ui.Text(c, strings.Join(parts, " · ")).FontSize(12).TextColor(p.Faint).SingleLine().Grow(1)
-		}
-		if s.speedBusy {
-			if m.button(c, "stop", locales.SpeedStop(), icSquare, "").Clicked() && s.speedStop != nil {
-				s.speedStop()
-			}
-			return
-		}
-		label := locales.SpeedStart()
-		if r != nil {
-			label = locales.SpeedAgain()
-		}
-		if m.button(c, "start", label, icGauge, "").Disabled(!running).Clicked() {
-			m.startSpeed()
-		}
+			m.button("start", labelFn, icGauge, "").Disabled(func() bool { return !runningFn() }).OnClick(func() {
+				m.startSpeed()
+			})
+		})
 	})
-	lat, jitter, down, up, prog := "—", " ", "—", "—", 0.0
-	if r != nil {
-		if r.Latency > 0 {
-			lat = fmt.Sprintf("%.0f", r.Latency)
-		}
-		if r.Jitter > 0 {
-			jitter = locales.SpeedJitter(fmt.Sprintf("%.1f", r.Jitter))
-		}
-		if r.Download > 0 || phase == "download" {
-			down = mbps(r.Download)
-		}
-		if r.Upload > 0 || phase == "upload" {
-			up = mbps(r.Upload)
-		}
-		prog = r.Progress
-	}
-	metric := func(key, label string, icon *ui.SVG, value, unit, sub string) {
-		live := phase == key
-		ui.Column(c.Key(key)).Grow(1).Basis(0).MinWidth(0).Padding(16, 18, 18).Gap(6).Radius(tileRadius).Background(p.Card).Children(func() {
-			ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+
+	metric := func(key string, label any, icon *ui.SVG, unit string, valsFn func() (value, sub string, prog float64)) {
+		liveFn := func() bool { return phaseFn() == key }
+		ui.Column().Key(key).Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Gap(6), style.Padding(16, 18, 18), style.Radius(tileRadius), style.Background(m.cCard)).Children(func() {
+			ui.Row().Style(style.Gap(5), style.Align(style.Center)).Children(func() {
 				if icon != nil {
-					ui.Icon(c, icon).FontSize(13).TextColor(p.TextMuted)
+					ui.Icon(icon).Style(style.FontSize(13), style.TextColor(style.Palette.TextMuted))
 				}
-				col := p.TextMuted
-				if live {
-					col = p.AccentFg
-				}
-				ui.Text(c, label).FontSize(12).TextColor(col)
+				ui.Text(readStrFn(label)).Style(style.FontSize(12), style.TextColor(func() style.Color {
+					p := m.palette()
+					if liveFn() {
+						return p.AccentFg
+					}
+					return p.TextMuted
+				}))
 			})
-			ui.Row(c).Gap(5).AlignItems(ui.Baseline).Padding(4, 0, 0).Children(func() {
-				ui.Text(c, value).FontSize(36).FontWeight(700).FontFeatures("tnum").ContentTransition(numRoll)
-				ui.Text(c, unit).FontSize(13).TextColor(p.Faint)
+			ui.Row().Style(style.Gap(5), style.Align(style.Baseline), style.Padding(4, 0, 0)).Children(func() {
+				ui.Text(func() string { v, _, _ := valsFn(); return v }).Style(style.FontSize(36), style.FontWeight(700), style.FontFeatures("tnum")).ContentTransition(numRoll)
+				ui.Text(unit).Style(style.FontSize(13), style.TextColor(m.cFaint))
 			})
-			track := ui.Box(c).Height(4).Radius(2).Background(p.Surface3)
-			w := track.Animate("p", float32(prog), 200*time.Millisecond)
+			track := ui.Box().Style(style.Height(4), style.Radius(2), style.Background(m.cSurface3))
+			w := ui.AnimateTo(func() float32 { _, _, pr := valsFn(); return float32(pr) }, ui.Animation{Duration: 200 * time.Millisecond})
+			ui.Effect(func() {
+				_ = w.Get()
+				_ = liveFn()
+				track.Repaint()
+			})
 			track.Draw(func(pt *ui.Painter, rr ui.Rect) {
-				if live {
-					pt.Fill(ui.Rect{X: rr.X, Y: rr.Y, W: rr.W * w, H: rr.H}, p.Accent, 2)
+				if ui.Untrack(liveFn) {
+					pt.Fill(ui.Rect{X: rr.X, Y: rr.Y, W: rr.W * w.Peek(), H: rr.H}, m.palette().Accent, 2)
 				}
 			})
-			ui.Text(c, sub).FontSize(11.5).TextColor(p.Faint).FontFeatures("tnum").ContentTransition(numRoll)
+			ui.Text(func() string { _, sub, _ := valsFn(); return sub }).Style(style.FontSize(11.5), style.TextColor(m.cFaint), style.FontFeatures("tnum")).ContentTransition(numRoll)
 		})
 	}
-	ui.Row(c).Gap(12).Children(func() {
-		metric("latency", locales.SpeedLatency(), nil, lat, "ms", jitter)
-		metric("download", locales.CommonDownload(), icArrowDown, down, "Mbps", " ")
-		metric("upload", locales.CommonUpload(), icArrowUp, up, "Mbps", " ")
+	ui.Row().Style(style.Gap(12)).Children(func() {
+		metric("latency", locales.SpeedLatency, nil, "ms", func() (string, string, float64) {
+			phase := phaseFn()
+			_ = phase
+			r := s.speed
+			lat, jitter, prog := "—", " ", 0.0
+			if r != nil {
+				if r.Latency > 0 {
+					lat = fmt.Sprintf("%.0f", r.Latency)
+				}
+				if r.Jitter > 0 {
+					jitter = locales.SpeedJitter(fmt.Sprintf("%.1f", r.Jitter))
+				}
+				prog = r.Progress
+			}
+			return lat, jitter, prog
+		})
+		metric("download", locales.CommonDownload, icArrowDown, "Mbps", func() (string, string, float64) {
+			phase := phaseFn()
+			r := s.speed
+			down, prog := "—", 0.0
+			if r != nil {
+				if r.Download > 0 || phase == "download" {
+					down = mbps(r.Download)
+				}
+				prog = r.Progress
+			}
+			return down, " ", prog
+		})
+		metric("upload", locales.CommonUpload, icArrowUp, "Mbps", func() (string, string, float64) {
+			phase := phaseFn()
+			r := s.speed
+			up, prog := "—", 0.0
+			if r != nil {
+				if r.Upload > 0 || phase == "upload" {
+					up = mbps(r.Upload)
+				}
+				prog = r.Progress
+			}
+			return up, " ", prog
+		})
 	})
 }
 

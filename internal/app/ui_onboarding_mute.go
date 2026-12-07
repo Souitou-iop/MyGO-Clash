@@ -4,6 +4,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/mygo-clash/mygo-clash/internal/app/locales"
@@ -14,55 +15,71 @@ import (
 // sounds its two waves go out from it in turn, softly; muted, it gives a
 // little as the waves fold back into it and a cross draws itself in,
 // stroke by stroke; let sound again, the cross undraws and the waves come
-// back out, one after the other. It reports a click.
-func (m *mainUI) onbSoundButton(c *ui.Context, muted, rm bool) ui.Element {
-	p := m.pal
-	tip := locales.OnbMute()
-	if muted {
-		tip = locales.OnbUnmute()
+// back out, one after the other.
+func (m *mainUI) onbSoundButton(mutedAny any, rm bool) ui.Element {
+	mutedFn := func() bool { return readBool(mutedAny) }
+	tipFn := func() string {
+		if mutedFn() {
+			return locales.OnbUnmute()
+		}
+		return locales.OnbMute()
 	}
-	b := ui.ButtonBase(c.Key("sound")).Size(30, 30).Radius(9).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Label(tip).Tooltip(tip)
-	b.AccessSelected(muted)
-	hot := b.Hovered()
-	if hot {
-		b.Background(p.SurfaceHover)
-	}
-	s := float32(1)
-	if b.Pressed() {
-		s = 0.92
-	}
-	b.AnimatePose(ui.Pose{Scale: s}, pressSpring).Transition(hoverFade)
+	hot := ui.NewSignal(false)
+	b := ui.ButtonBase().Key("sound").Style(
+		style.Width(30), style.Height(30), style.Radius(9),
+		style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true),
+		style.Hover(style.Background(style.Palette.SurfaceHover)),
+		style.Pressed(style.Scale(0.92)),
+		ui.Animate(&ui.Transition{Pose: true, Animation: pressSpring}),
+		hoverFade,
+	).Label(tipFn).Tooltip(tipFn)
+	b.AccessSelected(mutedFn)
+	b.OnHover(hot.Set)
+
 	// k goes from 0, sounding, to 1, muted: the waves fold away in its
 	// first half, the cross draws in its second, and back the other way.
-	k := b.AnimateTo("muted", b2f(muted), ui.Animation{Duration: 460 * time.Millisecond, Ease: ui.CubicBezier(0.4, 0, 0.2, 1)})
+	kAnim := ui.AnimateTo(func() float32 { return b2f(mutedFn()) }, ui.Animation{Duration: 460 * time.Millisecond, Ease: ui.CubicBezier(0.4, 0, 0.2, 1)})
 	// A little give as it changes, the speaker pressed back and let go.
-	flips := ui.Local(b, "flips", func() uint64 { return 0 })
-	was := ui.Local(b, "was", func() bool { return muted })
-	if *was != muted {
-		*flips++
-		*was = muted
-	}
-	give := float32(0)
-	if *flips > 0 {
-		give = b.Keyframes("give", []ui.Keyframe{{Value: 0}, {At: 90 * time.Millisecond, Value: 1, Ease: easeOut}, {At: 420 * time.Millisecond, Value: 0, Ease: ui.CubicBezier(0.3, 1.6, 0.5, 1)}}, ui.KeyframeOptions{Run: *flips})
-	}
+	giveAnim := ui.NewAnimated(0, ui.Animation{})
+	ui.Watch(mutedFn, func(_, _ bool) {
+		giveAnim.Play([]ui.Keyframe{
+			{Value: 0},
+			{At: 90 * time.Millisecond, Value: 1, Ease: easeOut},
+			{At: 420 * time.Millisecond, Value: 0, Ease: ui.CubicBezier(0.3, 1.6, 0.5, 1)},
+		})
+	})
 	// The waves breathe while it sounds.
-	var breath float32
-	if !muted && !rm {
-		breath = b.Loop("breath", 1800*time.Millisecond, ui.Linear)
-	}
-	col := p.TextMuted
-	if hot {
-		col = p.Text2
-	}
+	breathAnim := ui.Loop(1800*time.Millisecond, ui.Linear)
+
 	b.Children(func() {
-		ui.Box(c).Size(18, 18).Draw(func(pt *ui.Painter, r ui.Rect) {
+		canvas := ui.Box().Style(style.Width(18), style.Height(18))
+		ui.Effect(func() {
+			_ = kAnim.Get()
+			_ = giveAnim.Get()
+			_ = mutedFn()
+			_ = hot.Get()
+			if !mutedFn() && !rm {
+				_ = breathAnim.Get()
+			}
+			canvas.Repaint()
+		})
+		canvas.Draw(func(pt *ui.Painter, r ui.Rect) {
+			p := m.palette()
+			col := p.TextMuted
+			if hot.Peek() {
+				col = p.Text2
+			}
+			muted := ui.Untrack(mutedFn)
+			k := kAnim.Peek()
+			give := giveAnim.Peek()
+			breath := breathAnim.Peek()
+
 			u := r.W / 24 // drawn on Lucide's grid of 24
 			at := func(x, y float32) (float32, float32) { return r.X + x*u, r.Y + y*u }
 			w := 1.9 * u
 			// The speaker, giving.
 			sp := 1 - 0.12*give
-			pt.Transform(ui.Scaling(sp, sp), r.X+7*u, r.Y+12*u, func() {
+			pt.Transform(ui.Scaling(sp, sp).Around(r.X+7*u, r.Y+12*u), func() {
 				body := &ui.Path{}
 				body.MoveTo(at(3, 9.5))
 				body.LineTo(at(6.6, 9.5))

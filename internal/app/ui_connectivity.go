@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/mygo-clash/mygo-clash/internal/app/locales"
@@ -112,6 +113,132 @@ type connectivityPage struct {
 	custURL                    string
 	custGrp                    int
 	custErr                    string
+
+	ipsVer         *ui.Signal[uint64]
+	qualityVer     *ui.Signal[uint64]
+	sitesVer       *ui.Signal[uint64]
+	roundsVerSig   *ui.Signal[uint64]
+	unlocksVer     *ui.Signal[uint64]
+	speedVer       *ui.Signal[uint64]
+	exitVer        *ui.Signal[uint64]
+	viewSig        *ui.Signal[int]
+	catSig         *ui.Signal[string]
+	regionSig      *ui.Signal[string]
+	regionOpenSig  *ui.Signal[bool]
+	regionVer      *ui.Signal[uint64]
+	manageSig      *ui.Signal[bool]
+	tabSig         *ui.Signal[int]
+	hiddenOpenSig  *ui.Signal[bool]
+	unlockMgrSig   *ui.Signal[bool]
+	custNameSig    *ui.Signal[string]
+	custURLSig     *ui.Signal[string]
+	custGrpSig     *ui.Signal[int]
+	custErrSig     *ui.Signal[string]
+	regionPressSig *ui.Signal[string]
+	regionFromSig  *ui.Signal[int]
+	regionDragYSig *ui.Signal[float32]
+	regionLiftSig  *ui.Signal[bool]
+	regionHoldStop func()
+	regionAnchorY  float32
+	regionDragDone bool
+	favPressSig    *ui.Signal[string]
+	favFromSig     *ui.Signal[int]
+	favDragSig     *ui.Signal[ui.Point]
+	favLiftSig     *ui.Signal[bool]
+	favHoldStop    func()
+	favAnchorWin   ui.Point
+}
+
+func incU64(v uint64) uint64 { return v + 1 }
+
+func (s *connectivityPage) ensure() *connectivityPage {
+	if s.ipsVer == nil {
+		s.ipsVer = ui.NewSignal[uint64](0)
+		s.qualityVer = ui.NewSignal[uint64](0)
+		s.sitesVer = ui.NewSignal[uint64](0)
+		s.roundsVerSig = ui.NewSignal(s.roundsVer)
+		s.unlocksVer = ui.NewSignal[uint64](0)
+		s.speedVer = ui.NewSignal[uint64](0)
+		s.exitVer = ui.NewSignal[uint64](0)
+		v := s.view
+		if s.ips == nil && v == 0 {
+			v = ctySites
+		}
+		s.viewSig = ui.NewSignal(v)
+		s.catSig = ui.NewSignal(s.cat)
+		s.regionSig = ui.NewSignal(s.region)
+		s.regionOpenSig = ui.NewSignal(s.regionOpen)
+		s.regionVer = ui.NewSignal[uint64](0)
+		s.manageSig = ui.NewSignal(s.manage)
+		s.tabSig = ui.NewSignal(s.tab)
+		s.hiddenOpenSig = ui.NewSignal(s.hiddenOpen)
+		s.unlockMgrSig = ui.NewSignal(s.unlockMgr)
+		s.custNameSig = ui.NewSignal(s.custName)
+		s.custURLSig = ui.NewSignal(s.custURL)
+		s.custGrpSig = ui.NewSignal(s.custGrp)
+		s.custErrSig = ui.NewSignal(s.custErr)
+		s.regionPressSig = ui.NewSignal(s.regionPress)
+		s.regionFromSig = ui.NewSignal(s.regionFrom)
+		s.regionDragYSig = ui.NewSignal(s.regionDragY)
+		s.regionLiftSig = ui.NewSignal(s.regionLift)
+		s.favPressSig = ui.NewSignal(s.favPress)
+		s.favFromSig = ui.NewSignal(s.favFrom)
+		s.favDragSig = ui.NewSignal(s.favDrag)
+		s.favLiftSig = ui.NewSignal(s.favLift)
+	}
+	return s
+}
+
+func (s *connectivityPage) bumpIps()     { if s.ipsVer != nil { s.ipsVer.Update(incU64) } }
+func (s *connectivityPage) bumpQuality() { if s.qualityVer != nil { s.qualityVer.Update(incU64) } }
+func (s *connectivityPage) bumpSites()   { if s.sitesVer != nil { s.sitesVer.Update(incU64) } }
+func (s *connectivityPage) bumpRounds()  { if s.roundsVerSig != nil { s.roundsVerSig.Set(s.roundsVer) } }
+func (s *connectivityPage) bumpUnlocks() { if s.unlocksVer != nil { s.unlocksVer.Update(incU64) } }
+func (s *connectivityPage) bumpSpeed()   { if s.speedVer != nil { s.speedVer.Update(incU64) } }
+func (s *connectivityPage) bumpExit()    { if s.exitVer != nil { s.exitVer.Update(incU64) } }
+func (s *connectivityPage) bumpRegion()  { if s.regionVer != nil { s.regionVer.Update(incU64) } }
+
+func (m *mainUI) ctyIpsVer() uint64     { return m.cty.ensure().ipsVer.Get() }
+func (m *mainUI) ctyQualityVer() uint64 { return m.cty.ensure().qualityVer.Get() }
+func (m *mainUI) ctySitesVer() uint64   { return m.cty.ensure().sitesVer.Get() }
+func (m *mainUI) ctyRoundsVer() uint64  { return m.cty.ensure().roundsVerSig.Get() }
+func (m *mainUI) ctyUnlocksVer() uint64 { return m.cty.ensure().unlocksVer.Get() }
+func (m *mainUI) ctySpeedVer() uint64   { return m.cty.ensure().speedVer.Get() }
+func (m *mainUI) ctyExitVer() uint64    { return m.cty.ensure().exitVer.Get() }
+func (m *mainUI) ctyRegionVer() uint64  { return m.cty.ensure().regionVer.Get() }
+
+func (m *mainUI) ctySetView(v int) {
+	s := m.cty.ensure()
+	if s.view == v && s.viewSig.Peek() == v {
+		return
+	}
+	s.viewDir = 1
+	if v < s.view {
+		s.viewDir = -1
+	}
+	s.view = v
+	s.viewSig.Set(v)
+}
+
+func (m *mainUI) ctySettingsKey() string {
+	st := m.settingsRead()
+	var b strings.Builder
+	b.WriteString(strings.Join(st.UnlockHidden, ","))
+	b.WriteByte('|')
+	b.WriteString(strings.Join(st.UnlockEnabled, ","))
+	b.WriteByte('|')
+	b.WriteString(strings.Join(st.ConnectivityHidden, ","))
+	for _, c := range st.ConnectivityCustom {
+		b.WriteByte('|')
+		b.WriteString(c.ID)
+		b.WriteByte(' ')
+		b.WriteString(c.URL)
+	}
+	b.WriteByte('|')
+	b.WriteString(strings.Join(st.ConnectivityFavorites, ","))
+	b.WriteByte('|')
+	b.WriteString(strings.Join(st.UI.ConnectivityRegionOrder, ","))
+	return b.String()
 }
 
 // uiCache keeps what the pages remember across launches, as the web page
@@ -167,12 +294,15 @@ type ipQualityEntry struct {
 // ipQualityRows are the lines of a kv that say what kind of line an
 // address is and how risky it looks. They appear after the lookup and
 // stay away when it fails.
-func (m *mainUI) ipQualityRows(c *ui.Context, ip string, masked bool) {
-	q := m.ipQualityOf(ip)
-	if q == nil || (q.Kind == "" && q.Risk < 0 && !q.VPN && !q.Tor && !q.Proxy) {
-		return
+func (m *mainUI) ipQualityRows(ip string, masked any) {
+	has := func() bool {
+		_ = m.ctyQualityVer()
+		q := m.ipQualityOf(ip)
+		return q != nil && (q.Kind != "" || q.Risk >= 0 || q.VPN || q.Tor || q.Proxy)
 	}
-	m.kvRow(c, locales.IpqQuality(), func() { m.ipQualityView(c, q, masked) })
+	ui.Show(has, func() {
+		m.kvRow(locales.IpqQuality, func() { m.ipQualityBadges(ip, masked) })
+	})
 }
 
 // ipQualityOf is the quality of an address, looked up once in a while;
@@ -197,7 +327,7 @@ func (m *mainUI) ipQualityOf(ip string) *tools.IPQuality {
 			}
 			ipQualities.Unlock()
 			if win != nil {
-				win.Invalidate()
+				win.Update(func() { m.cty.ensure().bumpQuality() })
 			}
 		}()
 	}
@@ -236,34 +366,57 @@ func exitNode(v ProxiesView, mode string) string {
 func (m *mainUI) ctyInit() {
 	s, a := &m.cty, m.a
 	if s.ips != nil {
+		s.ensure()
 		return
 	}
 	s.ips, s.rounds, s.checking, s.results = map[string]*exitIP{}, map[string][]int{}, map[string]bool{}, map[string]unlockResult{}
-	cache := a.loadUICache()
-	for k, v := range cache.Unlock {
-		if k == "disney" { // the check's name before it took its site's
-			k, v.ID = "disneyplus", "disneyplus"
+	if a != nil {
+		cache := a.loadUICache()
+		for k, v := range cache.Unlock {
+			if k == "disney" { // the check's name before it took its site's
+				k, v.ID = "disneyplus", "disneyplus"
+			}
+			s.results[k] = v
 		}
-		s.results[k] = v
+		s.speed = cache.Speed
+		s.sites = (Tools{a}).ConnectivitySites()
+		cfg := a.settings.Get()
+		s.regionOrder = regionOrder(cfg.UI.ConnectivityRegionOrder, tools.SiteRegions(s.sites))
+		s.favoriteOrder = favoriteOrder(cfg.ConnectivityFavorites, s.sites)
+		s.hidden = slices.Clone(cfg.ConnectivityHidden)
+		s.unlocks = (Tools{a}).UnlockList()
+	} else {
+		st := m.st
+		if m.stSig != nil {
+			st = m.stSig.Peek()
+		}
+		s.sites = tools.EffectiveSites(st.ConnectivityHidden, st.ConnectivityCustom)
+		s.regionOrder = regionOrder(st.UI.ConnectivityRegionOrder, tools.SiteRegions(s.sites))
+		s.favoriteOrder = favoriteOrder(st.ConnectivityFavorites, s.sites)
+		s.hidden = slices.Clone(st.ConnectivityHidden)
+		s.unlocks = tools.UnlockList(st.UnlockHidden, st.UnlockEnabled)
 	}
-	s.speed = cache.Speed
-	s.sites = (Tools{a}).ConnectivitySites()
-	s.regionOrder = regionOrder(a.settings.Get().UI.ConnectivityRegionOrder, tools.SiteRegions(s.sites))
-	s.favoriteOrder = favoriteOrder(a.settings.Get().ConnectivityFavorites, s.sites)
-	s.hidden = slices.Clone(a.settings.Get().ConnectivityHidden)
 	if len(s.regionOrder) > 0 && s.region == "" {
 		s.region = s.regionOrder[0]
 	}
-	s.view = ctySites
-	s.unlocks = (Tools{a}).UnlockList()
+	if s.view == 0 {
+		s.view = ctySites
+	}
+	s.ensure()
 }
 
 // ctyFollow keeps the page's lists to the settings as they change, here or
 // on another device through sync: the checks, the sites and 常用.
 func (m *mainUI) ctyFollow() {
-	s, st := &m.cty, m.st
+	s := m.cty.ensure()
+	st := m.st
+	if m.stSig != nil {
+		st = m.stSig.Peek()
+	}
+	changedU, changedS, changedR := false, false, false
 	if sig := strings.Join(st.UnlockHidden, ",") + "|" + strings.Join(st.UnlockEnabled, ","); sig != s.unlockSig {
 		s.unlockSig, s.unlocks = sig, tools.UnlockList(st.UnlockHidden, st.UnlockEnabled)
+		changedU = true
 	}
 	sig := strings.Join(st.ConnectivityHidden, ",")
 	for _, c := range st.ConnectivityCustom {
@@ -275,9 +428,27 @@ func (m *mainUI) ctyFollow() {
 		s.hidden = slices.Clone(st.ConnectivityHidden)
 		s.regionOrder = regionOrder(st.UI.ConnectivityRegionOrder, tools.SiteRegions(s.sites))
 		s.favSig = "" // the favorites of sites no longer there go
+		changedS, changedR = true, true
+	}
+	if rsig := strings.Join(st.UI.ConnectivityRegionOrder, ","); rsig != "" {
+		next := regionOrder(st.UI.ConnectivityRegionOrder, tools.SiteRegions(s.sites))
+		if !slices.Equal(next, s.regionOrder) {
+			s.regionOrder = next
+			changedR = true
+		}
 	}
 	if sig := strings.Join(st.ConnectivityFavorites, ","); sig != s.favSig {
 		s.favSig, s.favoriteOrder = sig, favoriteOrder(st.ConnectivityFavorites, s.sites)
+		changedS = true
+	}
+	if changedU {
+		s.bumpUnlocks()
+	}
+	if changedS {
+		s.bumpSites()
+	}
+	if changedR {
+		s.bumpRegion()
 	}
 }
 
@@ -333,48 +504,54 @@ func (m *mainUI) saveFavoriteOrder() {
 }
 
 func (m *mainUI) toggleFavorite(id string) {
-	if m.cty.favoriteOrder == nil {
-		m.cty.favoriteOrder = []string{}
+	s := m.cty.ensure()
+	if s.favoriteOrder == nil {
+		s.favoriteOrder = []string{}
 	}
-	order := m.cty.favoriteOrder
+	order := s.favoriteOrder
 	if i := slices.Index(order, id); i >= 0 {
-		m.cty.favoriteOrder = slices.Delete(order, i, i+1)
+		s.favoriteOrder = slices.Delete(order, i, i+1)
 	} else {
-		m.cty.favoriteOrder = append(order, id)
+		s.favoriteOrder = append(order, id)
 	}
 	m.saveFavoriteOrder()
+	s.bumpSites()
 }
 
 // moveFavorite moves the favorite at from to to, as a drag drops it.
 func (m *mainUI) moveFavorite(from, to int) {
-	order := m.cty.favoriteOrder
+	s := m.cty.ensure()
+	order := s.favoriteOrder
 	if from < 0 || from >= len(order) || to < 0 || to >= len(order) || from == to {
 		return
 	}
 	id := order[from]
 	order = slices.Insert(slices.Delete(order, from, from+1), to, id)
-	m.cty.favoriteOrder = order
+	s.favoriteOrder = order
 	m.saveFavoriteOrder()
+	s.bumpSites()
 }
 
 // siteOp changes the page's sites through op, a Tools method, and takes
 // the list it answers with; the favorites and hidden presets follow the
 // settings it left.
 func (m *mainUI) siteOp(op func(Tools) ([]tools.Site, error), retest bool) {
-	s, a, win := &m.cty, m.a, m.window()
+	s, a, win := m.cty.ensure(), m.a, m.window()
 	running := m.state.Core.Status == coremgr.StatusRunning
 	go func() {
 		sites, err := op(Tools{a})
 		cfg := a.settings.Get()
 		win.Update(func() {
 			if err != nil {
-				m.notices = append(m.notices, Notice{Level: "error", Message: locales.CommonFailed(), Detail: err.Error()})
+				m.notice(Notice{Level: "error", Message: locales.CommonFailed(), Detail: err.Error()})
 				return
 			}
 			s.sites = sites
 			s.hidden = slices.Clone(cfg.ConnectivityHidden)
 			s.favoriteOrder = favoriteOrder(cfg.ConnectivityFavorites, sites)
 			s.regionOrder = regionOrder(cfg.UI.ConnectivityRegionOrder, tools.SiteRegions(sites))
+			s.bumpSites()
+			s.bumpRegion()
 			if retest && running {
 				m.testCtySites()
 			}
@@ -384,7 +561,7 @@ func (m *mainUI) siteOp(op func(Tools) ([]tools.Site, error), retest bool) {
 
 // setUnlockChecks turns a check on or off, and runs it as it comes on.
 func (m *mainUI) setUnlockChecks(id string, on bool) {
-	s, cfg := &m.cty, m.a.settings.Get()
+	s, cfg := m.cty.ensure(), m.a.settings.Get()
 	hidden, enabled := slices.Clone(cfg.UnlockHidden), slices.Clone(cfg.UnlockEnabled)
 	optional := slices.ContainsFunc(tools.UnlockCatalog(), func(u tools.Unlock) bool { return u.ID == id && u.Optional })
 	drop := func(l []string) []string { return slices.DeleteFunc(l, func(v string) bool { return v == id }) }
@@ -400,20 +577,23 @@ func (m *mainUI) setUnlockChecks(id string, on bool) {
 	}
 	m.patch(map[string]any{"unlockHidden": hidden, "unlockEnabled": enabled})
 	s.unlocks = tools.UnlockList(hidden, enabled)
+	s.bumpUnlocks()
 	if on && m.state.Core.Status == coremgr.StatusRunning {
 		m.checkUnlock([]string{id})
 	}
 }
 
 func (m *mainUI) reorderRegion(from, to int) bool {
-	order := m.cty.regionOrder
+	s := m.cty.ensure()
+	order := s.regionOrder
 	if from < 0 || from >= len(order) || to < 0 || to >= len(order) || from == to {
 		return false
 	}
 	id := order[from]
 	order = slices.Delete(order, from, from+1)
 	order = slices.Insert(order, to, id)
-	m.cty.regionOrder = order
+	s.regionOrder = order
+	s.bumpRegion()
 	return true
 }
 
@@ -433,7 +613,9 @@ func (m *mainUI) coreSettled() bool {
 	if since := time.Since(at); !at.IsZero() && since < coreSettle {
 		if win := m.window(); win != nil && !m.cty.wake.Equal(at) {
 			m.cty.wake = at // one wake for this start, not one a frame
-			time.AfterFunc(coreSettle-since, win.Invalidate)
+			time.AfterFunc(coreSettle-since, func() {
+				win.Update(func() { m.ctyStart(m.state.Core.Status == coremgr.StatusRunning) })
+			})
 		}
 		return false
 	}
@@ -452,7 +634,7 @@ func (m *mainUI) ctyStart(running bool) {
 }
 
 func (m *mainUI) loadExitIPs() {
-	s, a := &m.cty, m.a
+	s, a := m.cty.ensure(), m.a
 	win := m.window()
 	for _, v := range exitViews {
 		e := s.ips[v]
@@ -472,22 +654,25 @@ func (m *mainUI) loadExitIPs() {
 				e.loading = false
 				if err != nil {
 					e.err, e.info = err.Error(), nil
-					return
+				} else {
+					e.info, e.err = &info, ""
 				}
-				e.info, e.err = &info, ""
+				s.bumpIps()
 			})
 		}()
 	}
+	s.bumpIps()
 }
 
 func (m *mainUI) testCtySites() {
-	s, a := &m.cty, m.a
+	s, a := m.cty.ensure(), m.a
 	if s.sitesBusy {
 		return
 	}
 	s.roundsVer++
 	s.sitesBusy, s.rounds, s.landed = true, map[string][]int{}, map[string]*[siteRounds]time.Time{}
 	s.sitesRun++
+	s.bumpRounds()
 	// A few dozen sites at a time, each through its rounds, the sites of
 	// the category in view first: with hundreds of sites, those looked at
 	// answer in seconds and the rest follow.
@@ -515,6 +700,7 @@ func (m *mainUI) testCtySites() {
 						l[k] = at
 					}
 				}
+				s.bumpRounds()
 			})
 		}
 	}
@@ -545,7 +731,11 @@ func (m *mainUI) testCtySites() {
 		}
 		wg.Wait()
 		flush()
-		win.Update(func() { s.sitesBusy, s.queue = false, nil })
+		win.Update(func() {
+			s.sitesBusy, s.queue = false, nil
+			s.roundsVer++
+			s.bumpRounds()
+		})
 	}()
 }
 
@@ -633,7 +823,7 @@ func bestRound(r []int) int {
 }
 
 func (m *mainUI) checkUnlock(ids []string) {
-	s, a := &m.cty, m.a
+	s, a := m.cty.ensure(), m.a
 	if len(ids) == 0 {
 		for _, u := range s.unlocks {
 			ids = append(ids, u.ID)
@@ -642,6 +832,7 @@ func (m *mainUI) checkUnlock(ids []string) {
 	for _, id := range ids {
 		s.checking[id] = true
 	}
+	s.bumpUnlocks()
 	exit, win := s.exit, m.window()
 	go func() {
 		tools.CheckUnlock(a.ctx, a.proxyURL(), ids, a.routeOf, func(u tools.Unlock) {
@@ -658,9 +849,13 @@ func (m *mainUI) checkUnlock(ids []string) {
 			win.Update(func() {
 				s.results[u.ID] = r
 				delete(s.checking, u.ID)
+				s.bumpUnlocks()
 			})
 		})
-		win.Update(func() { clear(s.checking) })
+		win.Update(func() {
+			clear(s.checking)
+			s.bumpUnlocks()
+		})
 	}()
 }
 
@@ -679,198 +874,239 @@ func mbps(bps float64) string {
 // the whole list, each site once under its category, with its star (常用)
 // and its ✕, which hides a preset (to be restored below) and deletes one of
 // the user's own.
-func (m *mainUI) sitesDialog(c *ui.Context, running bool) {
-	s, p := &m.cty, m.pal
-	if !s.manage {
-		return
-	}
+func (m *mainUI) sitesDialog(running any) {
+	s := m.cty.ensure()
 	hostOf := func(u string) string {
 		if v, err := url.Parse(u); err == nil && v.Host != "" {
 			return strings.ToLower(v.Host)
 		}
 		return u
 	}
-	hosts := map[string]bool{}
-	for _, st := range s.sites {
-		hosts[hostOf(st.URL)] = true
-	}
-	m.modal(c, "sites", &s.manage, func() {
-		ui.Column(c).Width(620).MaxHeight(600).Gap(12).Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Icon(c, icCirclePlus).FontSize(16).TextColor(p.TextMuted)
-				ui.Text(c, locales.ConnectivityManage()).FontSize(15).FontWeight(650)
+	_ = running
+	m.modal("sites", s.manageSig, func() {
+		ui.Watch(s.manageSig.Get, func(open, _ bool) { s.manage = open })
+		ui.Column().Style(style.Width(620), style.MaxHeight(600), style.Gap(12)).Children(func() {
+			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+				ui.Icon(icCirclePlus).Style(style.FontSize(16), style.TextColor(style.Palette.TextMuted))
+				ui.Text(locales.ConnectivityManage).Style(style.FontSize(15), style.FontWeight(650))
 			})
-			m.segmentedOf(c, "tab", &s.tab, true, locales.ConnectivityTabCustom(), locales.ConnectivityTabList())
-			switch s.tab {
-			case 0:
+			m.segmentedFill("tab", s.tabSig, func(i int) {
+				s.tab = i
+				s.tabSig.Set(i)
+			}, locales.ConnectivityTabCustom, locales.ConnectivityTabList)
+			ui.Show(func() bool { return s.tabSig.Get() == 0 }, func() {
 				// The fields share a row: a field grows along its parent, which
 				// in this column would squeeze it to nothing.
-				ui.Row(c.Key("fields")).Gap(12).AlignItems(ui.Start).Shrink(0).Children(func() {
-					ui.Row(c).Width(180).Shrink(0).Children(func() {
-						m.rowField(c, locales.ConnectivityCustomName(), "", "", func() {
-							ui.TextInput(c.Key("name"), &s.custName).Placeholder(locales.ConnectivityCustomNamePh()).MaxLength(20)
+				ui.Row().Key("fields").Style(style.Gap(12), style.Align(style.Start), style.NoShrink(true)).Children(func() {
+					ui.Row().Style(style.Width(180), style.NoShrink(true)).Children(func() {
+						m.rowField(locales.ConnectivityCustomName, "", "", func() {
+							ui.TextInput(s.custNameSig).Placeholder(locales.ConnectivityCustomNamePh).MaxLength(20).Key("name")
 						})
 					})
-					m.rowField(c, locales.ConnectivityCustomUrl(), "", s.custErr, func() {
-						ui.TextInput(c.Key("url"), &s.custURL).Placeholder(locales.ConnectivityCustomUrlPh())
+					m.rowField(locales.ConnectivityCustomUrl, "", s.custErrSig, func() {
+						ui.TextInput(s.custURLSig).Placeholder(locales.ConnectivityCustomUrlPh).Key("url")
 					})
 				})
-				ui.Text(c, locales.ConnectivityCustomHint()).FontSize(12).TextColor(p.TextMuted).Wrap()
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					if i := m.segmented(c, "grp", s.custGrp, locales.ConnectivityGroupGlobal(), locales.ConnectivityGroupDomestic()); i >= 0 {
+				ui.Text(locales.ConnectivityCustomHint).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+				ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+					m.segmented("grp", s.custGrpSig, func(i int) {
 						s.custGrp = i
-					}
-					ui.Spacer(c)
-					if m.button(c, "add", locales.CommonAdd(), nil, "primary").Disabled(strings.TrimSpace(s.custName) == "" || strings.TrimSpace(s.custURL) == "").Clicked() {
-						u, err := url.Parse(strings.TrimSpace(s.custURL))
+						s.custGrpSig.Set(i)
+					}, locales.ConnectivityGroupGlobal, locales.ConnectivityGroupDomestic)
+					ui.Spacer()
+					m.button("add", locales.CommonAdd, nil, "primary").Disabled(func() bool {
+						return strings.TrimSpace(s.custNameSig.Get()) == "" || strings.TrimSpace(s.custURLSig.Get()) == ""
+					}).OnClick(func() {
+						hosts := map[string]bool{}
+						for _, st := range s.sites {
+							hosts[hostOf(st.URL)] = true
+						}
+						rawURL := strings.TrimSpace(s.custURLSig.Peek())
+						rawName := strings.TrimSpace(s.custNameSig.Peek())
+						u, err := url.Parse(rawURL)
 						switch {
 						case err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "":
 							s.custErr = locales.ConnectivityCustomBadUrl()
+							s.custErrSig.Set(s.custErr)
 						case hosts[strings.ToLower(u.Host)]:
 							s.custErr = locales.ConnectivityCustomKnown()
+							s.custErrSig.Set(s.custErr)
 						default:
 							host := strings.ToLower(u.Host)
-							site := tools.Site{ID: host, Name: cmp.Or(strings.TrimSpace(s.custName), host), URL: strings.TrimSpace(s.custURL), Group: []string{"global", "domestic"}[s.custGrp]}
+							grp := s.custGrpSig.Peek()
+							site := tools.Site{ID: host, Name: cmp.Or(rawName, host), URL: rawURL, Group: []string{"global", "domestic"}[grp]}
 							m.siteOp(func(t Tools) ([]tools.Site, error) { return t.AddSite(context.Background(), site) }, true)
 							s.custName, s.custURL, s.custErr = "", "", ""
-						}
-					}
-				})
-			default:
-				gutter(ui.Scroll(c).Grow(1).Gap(10), 14).Children(func() {
-					for _, g := range tools.SiteCategories(s.sites) {
-						var of []tools.Site
-						for _, st := range s.sites {
-							if tools.SiteCategory(st) == g {
-								of = append(of, st)
-							}
-						}
-						ui.Text(c.Key("g-"+g), m.catLabel(g)).FontSize(11.5).TextColor(p.Faint)
-						m.rows(c, "list-"+g, func() {
-							for _, st := range of {
-								ui.Row(c.Key(st.ID)).Padding(6, 10).Gap(8).AlignItems(ui.Center).Transition(listRow).Children(func() {
-									m.logo(c, st.ID, st.Name, 20)
-									ui.Text(c, st.Name).SingleLine().Grow(1).Basis(0)
-									ui.Text(c, hostOf(st.URL)).FontSize(12).TextColor(p.Faint).SingleLine()
-									m.starButton(c, st.ID)
-									id, tip := st.ID, locales.CommonDelete()
-									if tools.IsKnownSite(id) {
-										tip = locales.ConnectivityHide()
-									}
-									if m.iconButton(c, "del", icX, tip).Clicked() {
-										m.siteOp(func(t Tools) ([]tools.Site, error) { return t.RemoveSite(context.Background(), id) }, false)
-									}
-								})
-							}
-						})
-					}
-					// The presets taken off, folded away, each to be restored.
-					if len(s.hidden) > 0 {
-						fold := ui.ButtonBase(c.Key("hidden-head")).Row().Gap(6).PaddingY(4).AlignItems(ui.Center).Justify(ui.Start)
-						fold.Children(func() {
-							icon := icChevronRight
-							if s.hiddenOpen {
-								icon = icChevronDown
-							}
-							ui.Icon(c, icon).FontSize(12).TextColor(p.Faint)
-							ui.Text(c, locales.ConnectivityHidden(fmt.Sprint(len(s.hidden)))).FontSize(11.5).TextColor(p.Faint).ContentTransition(numRoll)
-						})
-						if fold.Clicked() {
-							s.hiddenOpen = !s.hiddenOpen
-						}
-						if s.hiddenOpen {
-							byID := map[string]tools.Site{}
-							for _, st := range tools.ConnectivitySites {
-								byID[st.ID] = st
-							}
-							ui.Column(c.Key("hidden")).Transition(ui.ElementTransition{Enter: &ui.Motion{Collapse: true}, Exit: &ui.Motion{Collapse: true}, Duration: 240 * time.Millisecond, Ease: easeOut}).Children(func() {
-								m.rows(c, "hidden-rows", func() {
-									for _, id := range s.hidden {
-										st, ok := byID[id]
-										if !ok {
-											continue
-										}
-										ui.Row(c.Key(id)).Padding(6, 10).Gap(8).AlignItems(ui.Center).Transition(listRow).Children(func() {
-											ui.Box(c).Opacity(0.5).Children(func() { m.logo(c, st.ID, st.Name, 20) })
-											ui.Text(c, st.Name).TextColor(p.TextMuted).SingleLine().Grow(1).Basis(0)
-											ui.Text(c, m.catLabel(tools.SiteCategory(st))).FontSize(12).TextColor(p.Faint).SingleLine()
-											if m.button(c, "restore", locales.ConnectivityRestore(), icRotateCcw, "ghost").Clicked() {
-												m.siteOp(func(t Tools) ([]tools.Site, error) { return t.RestoreSites(context.Background(), []string{id}) }, true)
-											}
-										})
-									}
-								})
-							})
-						}
-					}
-					ui.Row(c).Justify(ui.End).Children(func() {
-						if m.button(c, "reset", locales.ConnectivityListReset(), nil, "ghost").Clicked() {
-							m.confirm(locales.ConnectivityListReset(), locales.ConnectivityListResetMsg(), locales.ConnectivityListReset(), func() {
-								m.siteOp(func(t Tools) ([]tools.Site, error) { return t.ResetSites(context.Background()) }, true)
-							})
+							s.custNameSig.Set("")
+							s.custURLSig.Set("")
+							s.custErrSig.Set("")
 						}
 					})
 				})
-			}
+			}, func() {
+				gutter(ui.ScrollView().Style(style.Grow(1), style.Gap(10)), 14).Children(func() {
+					ui.DynamicOn(s.sitesVer.Get, func(_ uint64) {
+						for _, g := range tools.SiteCategories(s.sites) {
+							var of []tools.Site
+							for _, st := range s.sites {
+								if tools.SiteCategory(st) == g {
+									of = append(of, st)
+								}
+							}
+							ui.Text(m.catLabel(g)).Key("g-"+g).Style(style.FontSize(11.5), style.TextColor(m.cFaint))
+							m.rows("list-"+g, func() {
+								for _, st := range of {
+									ui.Row().Key(st.ID).Style(style.Padding(6, 10), style.Gap(8), style.Align(style.Center), listRow).Children(func() {
+										m.logo(st.ID, st.Name, 20)
+										ui.Text(st.Name).Style(style.SingleLine(true), style.Grow(1), style.Basis(0))
+										ui.Text(hostOf(st.URL)).Style(style.FontSize(12), style.TextColor(m.cFaint), style.SingleLine(true))
+										m.starButton(st.ID)
+										id, tip := st.ID, locales.CommonDelete()
+										if tools.IsKnownSite(id) {
+											tip = locales.ConnectivityHide()
+										}
+										m.iconButton("del", icX, tip).OnClick(func() {
+											m.siteOp(func(t Tools) ([]tools.Site, error) { return t.RemoveSite(context.Background(), id) }, false)
+										})
+									})
+								}
+							})
+						}
+						// The presets taken off, folded away, each to be restored.
+						if len(s.hidden) > 0 {
+							fold := ui.ButtonBase().Key("hidden-head").Style(style.Direction(style.Horizontal), style.Gap(6), style.Padding(4, 0, 4, 0), style.Align(style.Center), style.Justify(style.Start))
+							fold.Children(func() {
+								ui.Icon(func() *ui.SVG {
+									if s.hiddenOpenSig.Get() {
+										return icChevronDown
+									}
+									return icChevronRight
+								}).Style(style.FontSize(12), style.TextColor(m.cFaint))
+								ui.Text(locales.ConnectivityHidden(fmt.Sprint(len(s.hidden)))).Style(style.FontSize(11.5), style.TextColor(m.cFaint)).ContentTransition(numRoll)
+							})
+							fold.OnClick(func() {
+								next := !s.hiddenOpenSig.Peek()
+								s.hiddenOpen = next
+								s.hiddenOpenSig.Set(next)
+							})
+							ui.Show(s.hiddenOpenSig, func() {
+								byID := map[string]tools.Site{}
+								for _, st := range tools.ConnectivitySites {
+									byID[st.ID] = st
+								}
+								ui.Column().Key("hidden").Style(
+									style.Enter(style.Opacity(0), style.Collapse(true)),
+									style.Exit(style.Opacity(0), style.Collapse(true)),
+									ui.Animate(&ui.Transition{Position: true, Size: true, Colors: true, Shadow: true, Opacity: true, Animation: ui.Animation{Duration: 240 * time.Millisecond, Ease: easeOut}}),
+								).Children(func() {
+									m.rows("hidden-rows", func() {
+										for _, id := range s.hidden {
+											st, ok := byID[id]
+											if !ok {
+												continue
+											}
+											ui.Row().Key(id).Style(style.Padding(6, 10), style.Gap(8), style.Align(style.Center), listRow).Children(func() {
+												ui.Box().Style(style.Opacity(0.5)).Children(func() { m.logo(st.ID, st.Name, 20) })
+												ui.Text(st.Name).Style(style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.Grow(1), style.Basis(0))
+												ui.Text(m.catLabel(tools.SiteCategory(st))).Style(style.FontSize(12), style.TextColor(m.cFaint), style.SingleLine(true))
+												m.button("restore", locales.ConnectivityRestore, icRotateCcw, "ghost").OnClick(func() {
+													m.siteOp(func(t Tools) ([]tools.Site, error) { return t.RestoreSites(context.Background(), []string{id}) }, true)
+												})
+											})
+										}
+									})
+								})
+							})
+						}
+					})
+					ui.Row().Style(style.Justify(style.End)).Children(func() {
+						m.button("reset", locales.ConnectivityListReset, nil, "ghost").OnClick(func() {
+							m.confirm(locales.ConnectivityListReset(), locales.ConnectivityListResetMsg(), locales.ConnectivityListReset(), func() {
+								m.siteOp(func(t Tools) ([]tools.Site, error) { return t.ResetSites(context.Background()) }, true)
+							})
+						})
+					})
+				})
+			})
 		})
 	})
 }
 
 // starButton adds a site to 常用 and takes it out: an outline star, or a
 // filled one, which pops as it turns.
-func (m *mainUI) starButton(c *ui.Context, id string) ui.Element {
-	p := m.pal
-	on := slices.Contains(m.cty.favoriteOrder, id)
-	tip := locales.ConnectivityFavAdd()
-	if on {
-		tip = locales.ConnectivityFavRemove()
+func (m *mainUI) starButton(id string, sz ...float32) ui.Element {
+	s := m.cty.ensure()
+	size := float32(28)
+	if len(sz) > 0 && sz[0] > 0 {
+		size = sz[0]
 	}
-	b := ui.ButtonBase(c.Key("star")).Size(28, 28).Radius(8).AlignItems(ui.Center).Justify(ui.Center).Label(tip).Tooltip(tip).Shrink(0)
-	if b.Hovered() {
-		b.Background(p.SurfaceHover)
+	onFn := func() bool {
+		_ = s.sitesVer.Get()
+		return slices.Contains(s.favoriteOrder, id)
 	}
+	tipFn := func() string {
+		if onFn() {
+			return locales.ConnectivityFavRemove()
+		}
+		return locales.ConnectivityFavAdd()
+	}
+	b := ui.ButtonBase().Key("star").Style(
+		style.Width(size), style.Height(size), style.Radius(8), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true),
+		style.Hover(style.Background(style.Palette.SurfaceHover)),
+	).Label(tipFn).Tooltip(tipFn)
 	pressable(b)
 	b.Children(func() {
-		ui.Box(c).Size(15, 15).Children(func() {
-			icon, col := icStar, p.TextMuted
-			if on {
-				icon, col = icStarFill, p.Accent2
-			}
-			ui.Box(c.Key(on)).Absolute().Left(0).Top(0).Right(0).Bottom(0).AlignItems(ui.Center).Justify(ui.Center).
-				Transition(starPop).Children(func() { ui.Icon(c, icon).FontSize(15).TextColor(col) })
+		ui.Box().Style(style.Width(15), style.Height(15)).Children(func() {
+			ui.Show(onFn, func() {
+				ui.Box().Key(true).Style(
+					style.Position(style.Absolute), style.Left(0), style.Top(0), style.Right(0), style.Bottom(0),
+					style.Align(style.Center), style.Justify(style.Center), starPop,
+				).Children(func() {
+					ui.Icon(icStarFill).Style(style.FontSize(15), style.TextColor(m.cAccent2))
+				})
+			}, func() {
+				ui.Box().Key(false).Style(
+					style.Position(style.Absolute), style.Left(0), style.Top(0), style.Right(0), style.Bottom(0),
+					style.Align(style.Center), style.Justify(style.Center), starPop,
+				).Children(func() {
+					ui.Icon(icStar).Style(style.FontSize(15), style.TextColor(style.Palette.TextMuted))
+				})
+			})
 		})
 	})
-	if b.Clicked() {
+	b.OnClick(func() {
 		m.toggleFavorite(id)
-	}
+	})
 	return b
 }
 
 // starPop is how a star fills and empties: the filled one springs in.
-var starPop = ui.ElementTransition{
-	Enter: &ui.Motion{Scale: 0.4}, Exit: &ui.Motion{Scale: 0.7},
-	Colors: true, Animation: &ui.Animation{Spring: ui.SpringOptions{Duration: 360 * time.Millisecond, Bounce: 0.45}}, ExitDuration: 120 * time.Millisecond,
-}
+var starPop = style.Of(
+	style.Enter(style.Scale(0.4), style.Opacity(0)),
+	style.Exit(style.Scale(0.7), style.Opacity(0)),
+	ui.Animate(&ui.Transition{
+		Colors: true, Pose: true, Opacity: true,
+		Animation:    ui.Animation{Spring: ui.SpringOptions{Duration: 360 * time.Millisecond, Bounce: 0.45}},
+		ExitDuration: 120 * time.Millisecond,
+	}),
+)
 
 // unlockDialog chooses the checks that run: each default one may be turned
 // off, and the optional ones (a few regions' services) on.
-func (m *mainUI) unlockDialog(c *ui.Context) {
-	s, p := &m.cty, m.pal
-	if !s.unlockMgr {
-		return
-	}
-	on := map[string]bool{}
-	for _, u := range s.unlocks {
-		on[u.ID] = true
-	}
+func (m *mainUI) unlockDialog() {
+	s := m.cty.ensure()
 	catalog := tools.UnlockCatalog()
-	m.modal(c, "unlock-checks", &s.unlockMgr, func() {
-		ui.Column(c).Width(520).MaxHeight(600).Gap(12).Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Icon(c, icSlidersHorizontal).FontSize(16).TextColor(p.TextMuted)
-				ui.Text(c, locales.UnlockManage()).FontSize(15).FontWeight(650)
+	m.modal("unlock-checks", s.unlockMgrSig, func() {
+		ui.Watch(s.unlockMgrSig.Get, func(open, _ bool) { s.unlockMgr = open })
+		isOn := func(id string) bool {
+			return slices.ContainsFunc(s.unlocks, func(u tools.Unlock) bool { return u.ID == id })
+		}
+		ui.Column().Style(style.Width(520), style.MaxHeight(600), style.Gap(12)).Children(func() {
+			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+				ui.Icon(icSlidersHorizontal).Style(style.FontSize(16), style.TextColor(style.Palette.TextMuted))
+				ui.Text(locales.UnlockManage).Style(style.FontSize(15), style.FontWeight(650))
 			})
-			gutter(ui.Scroll(c).Grow(1).Gap(10), 14).Children(func() {
+			gutter(ui.ScrollView().Style(style.Grow(1), style.Gap(10)), 14).Children(func() {
 				for _, g := range tools.UnlockGroups {
 					var of []tools.Unlock
 					for _, u := range catalog {
@@ -881,16 +1117,18 @@ func (m *mainUI) unlockDialog(c *ui.Context) {
 					if len(of) == 0 {
 						continue
 					}
-					ui.Text(c.Key("g-"+g), m.unlockGroupLabel(g)).FontSize(11.5).TextColor(p.Faint)
-					m.rows(c, "checks-"+g, func() {
+					ui.Text(m.unlockGroupLabel(g)).Key("g-"+g).Style(style.FontSize(11.5), style.TextColor(m.cFaint))
+					m.rows("checks-"+g, func() {
 						for _, u := range of {
-							ui.Row(c.Key(u.ID)).Padding(6, 10).Gap(10).AlignItems(ui.Center).Children(func() {
-								m.logo(c, cmp.Or(u.Site, u.ID), u.Name, 20)
-								ui.Text(c, m.unlockName(u)).SingleLine().Grow(1).Basis(0)
-								v := on[u.ID]
-								if ui.Switch(c.Key("sw"), &v).Changed() {
-									m.setUnlockChecks(u.ID, v)
-								}
+							u := u
+							ui.Row().Key(u.ID).Style(style.Padding(6, 10), style.Gap(10), style.Align(style.Center)).Children(func() {
+								m.logo(cmp.Or(u.Site, u.ID), u.Name, 20)
+								ui.Text(m.unlockName(u)).Style(style.SingleLine(true), style.Grow(1), style.Basis(0))
+								sw := ui.NewSignal(isOn(u.ID))
+								ui.Watch(func() bool { _ = s.unlocksVer.Get(); return isOn(u.ID) }, func(v, _ bool) { sw.Set(v) })
+								ui.Switch(sw, "").Key("sw").Label(m.unlockName(u)).OnChange(func() {
+									m.setUnlockChecks(u.ID, sw.Peek())
+								})
 							})
 						}
 					})
@@ -962,27 +1200,30 @@ func (m *mainUI) unlockGroupLabel(g string) string {
 
 // ipQualityBadges says what kind of line an address is and how risky it
 // looks, once the lookup is back.
-func (m *mainUI) ipQualityBadges(c *ui.Context, ip string, masked bool) {
-	if q := m.ipQualityOf(ip); q != nil {
-		m.ipQualityView(c, q, masked)
-	} else {
-		ui.Text(c, "—").FontSize(13).TextColor(m.pal.Faint)
-	}
+func (m *mainUI) ipQualityBadges(ip string, masked any) {
+	ui.DynamicOn(m.ctyQualityVer, func(_ uint64) {
+		if q := m.ipQualityOf(ip); q != nil {
+			m.ipQualityView(q, masked)
+		} else {
+			ui.Text("—").Style(style.FontSize(13), style.TextColor(m.cFaint))
+		}
+	})
 }
 
 // riskColor is the color of a risk score: green below a third, red from two
 // thirds, amber between, the same wherever a risk shows.
-func (m *mainUI) riskColor(risk int) ui.Color {
+func (m *mainUI) riskColor(risk int) style.Color {
+	p := m.palette()
 	switch {
 	case risk >= 66:
-		return m.pal.Danger
+		return p.Danger
 	case risk >= 33:
-		return m.pal.Warning
+		return p.Warning
 	}
-	return m.pal.Success
+	return p.Success
 }
 
-func (m *mainUI) ipQualityView(c *ui.Context, q *tools.IPQuality, masked bool) {
+func (m *mainUI) ipQualityView(q *tools.IPQuality, masked any) {
 	kinds := map[string]string{"residential": "ipq.residential", "datacenter": "ipq.datacenter", "mobile": "ipq.mobile", "business": "ipq.business"}
 	var flags []string
 	if q.VPN {
@@ -996,26 +1237,31 @@ func (m *mainUI) ipQualityView(c *ui.Context, q *tools.IPQuality, masked bool) {
 	}
 	kind := kinds[q.Kind]
 	// The badges and their mask take turns, each fading and growing in.
-	turn := ui.ElementTransition{Enter: &ui.Motion{Scale: 0.85}, Duration: 220 * time.Millisecond, Ease: easeOut}
-	if masked {
-		ui.Text(c.Key("ipq-masked"), "••••••").FontSize(12.5).TextColor(m.pal.Faint).Transition(turn)
-		return
-	}
-	row := ui.Row(c.Key("ipq-shown")).Gap(4).AlignItems(ui.Center).Transition(turn).Tooltip(strings.Join(slices.DeleteFunc([]string{q.Org, q.Source}, func(s string) bool { return s == "" }), " · "))
-	row.Children(func() {
-		if kind != "" {
-			m.badge(c, m.T(kind), "")
-		}
-		// The risk is the one badge that takes a color of its own, deeper
-		// than the soft badges', for how risky the address is.
-		if q.Risk >= 0 {
-			col := m.riskColor(q.Risk)
-			ui.Row(c).Height(20).Padding(0, 8).Radius(10).Background(col.Alpha(0.2)).AlignItems(ui.Center).Shrink(0).Children(func() {
-				ui.Text(c, locales.IpqRisk(fmt.Sprint(q.Risk))).FontSize(11.5).FontWeight(650).TextColor(col).SingleLine()
-			})
-		}
-		for _, f := range flags {
-			m.badge(c, f, "warning")
-		}
+	turn := style.Of(
+		style.Enter(style.Scale(0.85), style.Opacity(0)),
+		ui.Animate(&ui.Transition{Position: true, Size: true, Colors: true, Shadow: true, Pose: true, Opacity: true, Animation: ui.Animation{Duration: 220 * time.Millisecond, Ease: easeOut}}),
+	)
+	maskedFn := func() bool { return readBool(masked) }
+	ui.Show(maskedFn, func() {
+		ui.Text("••••••").Key("ipq-masked").Style(style.FontSize(12.5), style.TextColor(m.cFaint), turn)
+	}, func() {
+		row := ui.Row().Key("ipq-shown").Style(style.Gap(4), style.Align(style.Center), turn).Tooltip(strings.Join(slices.DeleteFunc([]string{q.Org, q.Source}, func(s string) bool { return s == "" }), " · "))
+		row.Children(func() {
+			if kind != "" {
+				m.badge(m.T(kind), "")
+			}
+			// The risk is the one badge that takes a color of its own, deeper
+			// than the soft badges', for how risky the address is.
+			if q.Risk >= 0 {
+				colFn := func() style.Color { return m.riskColor(q.Risk) }
+				bgFn := func() style.Color { return m.riskColor(q.Risk).Alpha(0.2) }
+				ui.Row().Style(style.Height(20), style.Padding(0, 8), style.Radius(10), style.Background(bgFn), style.Align(style.Center), style.NoShrink(true)).Children(func() {
+					ui.Text(locales.IpqRisk(fmt.Sprint(q.Risk))).Style(style.FontSize(11.5), style.FontWeight(650), style.TextColor(colFn), style.SingleLine(true))
+				})
+			}
+			for _, f := range flags {
+				m.badge(f, "warning")
+			}
+		})
 	})
 }

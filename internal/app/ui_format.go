@@ -80,7 +80,9 @@ func (m *mainUI) relTime(t time.Time) string {
 	if diff < 0 {
 		n = -n
 	}
-	return i18n.FormatRelativeTime(i18n.Locale(), n, unit, i18n.RelativeTimeOptions{Auto: true})
+	return i18n.Say(func(locale string) string {
+		return i18n.FormatRelativeTime(locale, n, unit, i18n.RelativeTimeOptions{Auto: true})
+	})
 }
 
 func fmtDate(unix int64) string {

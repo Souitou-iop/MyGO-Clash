@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -22,12 +23,15 @@ func onbTester(t *testing.T, dark, first bool) (*mainUI, *ui.Tester) {
 	m.st.UI.OnboardingSeen = !first
 	m.st.UI.CollapseNav = true
 	m.onb.open = !first
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		m.frame++
 		m.pal = mainPalette(dark, false, "", "")
+		m.ensure()
+		m.palSig.Set(m.pal)
 		c.SetTheme(m.pal.Theme)
-		ui.Box(c).Fill().Background(m.pal.Theme.Background)
-		m.onboardingView(c)
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(m.cBg))
+		m.onboardingView()
 	}, 880, 640)
 	tt.SetDark(dark)
 	tt.Frame()
@@ -76,7 +80,7 @@ func TestOnboardingSwipe(t *testing.T) {
 	tt.Advance(600 * time.Millisecond)
 	// Two fingers going left: the content moves right, to the next step.
 	for range 6 {
-		tt.Scroll(440, 300, 14, 1)
+		tt.Scroll(ui.Point{X: 440, Y: 300}, 14, 1)
 		tt.Advance(16 * time.Millisecond)
 	}
 	tt.Advance(50 * time.Millisecond)
@@ -85,7 +89,7 @@ func TestOnboardingSwipe(t *testing.T) {
 	}
 	// The same swipe, still going, turns no second page.
 	for range 6 {
-		tt.Scroll(440, 300, 14, 1)
+		tt.Scroll(ui.Point{X: 440, Y: 300}, 14, 1)
 		tt.Advance(16 * time.Millisecond)
 	}
 	if m.onb.step != 1 {
@@ -93,7 +97,7 @@ func TestOnboardingSwipe(t *testing.T) {
 	}
 	tt.Advance(time.Second)
 	for range 6 {
-		tt.Scroll(440, 300, -14, 0)
+		tt.Scroll(ui.Point{X: 440, Y: 300}, -14, 0)
 		tt.Advance(16 * time.Millisecond)
 	}
 	tt.Advance(50 * time.Millisecond)
@@ -295,13 +299,16 @@ func TestLandingFilm(t *testing.T) {
 	m.st.UI.OnboardingSeen = true
 	m.st.UI.CollapseNav = true
 	m.onb.open = true
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		m.frame++
 		m.pal = mainPalette(true, false, "", "")
 		p := m.pal
+		m.ensure()
+		m.palSig.Set(p)
 		c.SetTheme(p.Theme)
-		brand := m.onbBrand(c, 880)
-		ui.Box(c).Fill().Background(p.Theme.Background).Draw(func(pt *ui.Painter, r ui.Rect) {
+		brand := m.onbBrand(880)
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(m.cBg)).Draw(func(pt *ui.Painter, r ui.Rect) {
 			drawCompass(pt, brand.X, brand.Y, brand.Size, compassLook{Ring: true})
 			for i := range 6 {
 				pt.Fill(ui.Rect{X: brand.X - 10, Y: 118 + float32(i)*46, W: 20, H: 20}, p.Faint.Alpha(0.6), 6)
@@ -312,7 +319,7 @@ func TestLandingFilm(t *testing.T) {
 				pt.Fill(ui.Rect{X: rr.X + 20, Y: rr.Y + 22, W: 90 + float32(i%3)*30, H: 12}, p.Surface3, 6)
 			}
 		})
-		m.onboardingView(c)
+		m.onboardingView()
 	}, 880, 640)
 	tt.SetDark(true)
 	tt.SetScale(2)

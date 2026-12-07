@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -28,7 +29,7 @@ var compassTilt = float32(math.Atan2(69.28-compassCX, compassCY-11.98) * 180 / m
 
 type compassFacet struct {
 	path  *ui.Path
-	color ui.Color
+	color s.Color
 }
 
 type compassKite struct {
@@ -57,7 +58,7 @@ func parseCompass(svg string) *compassArt {
 	for _, g := range regexp.MustCompile(`<g clip-path="url\(#(kite\d+)\)">(.*?)</g>`).FindAllStringSubmatch(svg, -1) {
 		k := compassKite{clip: clips[g[1]]}
 		for _, f := range facet.FindAllStringSubmatch(g[2], -1) {
-			k.facets = append(k.facets, compassFacet{ui.MustParsePath(f[2]), ui.Hex(f[1])})
+			k.facets = append(k.facets, compassFacet{ui.MustParsePath(f[2]), s.Hex(f[1])})
 		}
 		a.kites = append(a.kites, k)
 	}
@@ -75,15 +76,15 @@ type compassLook struct {
 	Turn   float32 // degrees the star's north point is turned from up
 	Alpha  float32 // 0 draws it fully: the zero look is the icon
 	Glints float32 // the scale of the glints, 0 for none
-	Glint  ui.Color
+	Glint  s.Color
 	// Mono draws the star alone in one color, its lit facets lighter, with
 	// no M: the mark at rest.
-	Mono ui.Color
+	Mono s.Color
 	mono bool
 }
 
 // monoLook is the star alone in col.
-func monoLook(col ui.Color, turn float32) compassLook {
+func monoLook(col s.Color, turn float32) compassLook {
 	return compassLook{Mono: col, mono: true, Turn: turn}
 }
 
@@ -94,17 +95,17 @@ func drawCompass(p *ui.Painter, cx, cy, size float32, l compassLook) {
 		alpha = 1
 	}
 	k := size / compassBox
-	at := func(turn float32) ui.Transform {
+	at := func(turn float32) ui.Matrix {
 		return ui.Translation(-compassCX, -compassCY).Then(ui.Rotation(turn)).Then(ui.Scaling(k, k)).Then(ui.Translation(cx, cy))
 	}
-	white := ui.Hex("#fafcfc").Alpha(alpha)
+	white := s.Hex("#fafcfc").Alpha(alpha)
 	if l.Ring {
-		p.Transform(at(0), 0, 0, func() {
-			p.FillPath(compass.ring, ui.Hex("#0283c0").Alpha(alpha))
+		p.Transform(at(0), func() {
+			p.FillPath(compass.ring, s.Hex("#0283c0").Alpha(alpha))
 			p.FillPath(compass.inlay, white)
 		})
 	}
-	p.Transform(at(l.Turn-compassTilt), 0, 0, func() {
+	p.Transform(at(l.Turn-compassTilt), func() {
 		p.ClipPath(compass.star, func() {
 			for _, kite := range compass.kites {
 				p.ClipPath(kite.clip, func() {
@@ -130,16 +131,16 @@ func drawCompass(p *ui.Painter, cx, cy, size float32, l compassLook) {
 		return
 	}
 	// The M stays upright, as a letter does.
-	p.Transform(at(0), 0, 0, func() {
+	p.Transform(at(0), func() {
 		p.StrokePath(compass.m, 5.6, white)
-		p.FillPath(compass.m, ui.Hex("#026b9c").Alpha(alpha))
+		p.FillPath(compass.m, s.Hex("#026b9c").Alpha(alpha))
 	})
 	if l.Glints > 0 {
 		// Each glint grows from its own middle.
 		for _, g := range [][3]float32{{106.1, 29.55, 1}, {17.6, 97.2, 1}, {38.35, 41.65, 1}} {
 			gx, gy := cx+(g[0]-compassCX)*k, cy+(g[1]-compassCY)*k
 			t := ui.Translation(-g[0], -g[1]).Then(ui.Scaling(k*l.Glints, k*l.Glints)).Then(ui.Translation(gx, gy))
-			p.Transform(t, 0, 0, func() {
+			p.Transform(t, func() {
 				p.ClipPath((&ui.Path{}).Circle(g[0], g[1], 14), func() { p.FillPath(compass.glints, l.Glint) })
 			})
 		}
@@ -147,7 +148,7 @@ func drawCompass(p *ui.Painter, cx, cy, size float32, l compassLook) {
 }
 
 // drawSparkle draws the icon's four-pointed glint.
-func drawSparkle(p *ui.Painter, x, y, r float32, c ui.Color) {
+func drawSparkle(p *ui.Painter, x, y, r float32, c s.Color) {
 	if r <= 0.2 {
 		return
 	}
@@ -155,13 +156,10 @@ func drawSparkle(p *ui.Painter, x, y, r float32, c ui.Color) {
 	p.FillPath(path, c)
 }
 
-// compassSpin gives a compass mark a spin as b, its button, is pressed: a
-// whole turn more each press, springing past north and back as a needle
-// settles. It returns the degrees to turn the mark by.
-func compassSpin(b ui.Element) float32 {
-	turns := ui.Local(b, "spin", func() float32 { return 0 })
-	if b.Clicked() {
-		*turns += 360
-	}
-	return b.Spring("spin", *turns, ui.SpringOptions{Duration: 1100 * time.Millisecond, Bounce: 0.32})
+// newCompassSpin returns an animated rotation angle in degrees and a trigger
+// that spins the mark a full turn each press, springing past north and back.
+func newCompassSpin() (*ui.Animated, func()) {
+	turns := ui.NewSignal(float32(0))
+	anim := ui.Spring(turns.Get, ui.SpringOptions{Duration: 1100 * time.Millisecond, Bounce: 0.32})
+	return anim, func() { turns.Update(func(v float32) float32 { return v + 360 }) }
 }

@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -195,37 +196,86 @@ func rectPath(x, y, w, h, r float32) *ui.Path {
 		x+r, y, x+w-r, r, r, x+w, y+r, y+h-r, r, r, x+w-r, y+h, x+r, r, r, x, y+h-r, y+r, r, r, x+r, y))
 }
 
-// iconState is when an icon's motion last started.
-type iconState struct {
-	hot   bool
-	start time.Time
+// readColor reads a s.ColorValue or *ui.AnimatedColor, subscribing the active scope.
+func readColor(v any) s.Color {
+	switch x := v.(type) {
+	case s.Color:
+		return x
+	case func() s.Color:
+		return x()
+	case *ui.Signal[s.Color]:
+		return x.Get()
+	case *ui.Memo[s.Color]:
+		return x.Get()
+	case *ui.AnimatedColor:
+		return x.Get()
+	}
+	return s.Color{}
 }
 
-// icon draws an icon of size DIPs in col, moving as hot turns on: the
-// pointer over what holds it, or that becoming active. Icons without a
-// motion are ui.Icon.
-func (m *mainUI) icon(c *ui.Context, icon *ui.SVG, size float32, col ui.Color, hot bool) ui.Element {
+// readBool reads a ui.BoolValue, subscribing the active scope.
+func readBool(v any) bool {
+	switch x := v.(type) {
+	case bool:
+		return x
+	case func() bool:
+		return x()
+	case *ui.Signal[bool]:
+		return x.Get()
+	case *ui.Memo[bool]:
+		return x.Get()
+	case *ui.Async[bool]:
+		return x.Get()
+	}
+	return false
+}
+
+// animIcon draws an icon of size DIPs in col, moving as hot turns true.
+// Icons without a motion are ui.Icon. col accepts s.ColorValue or
+// *ui.AnimatedColor; hot accepts ui.BoolValue.
+func animIcon(icon *ui.SVG, size float32, col any, hot any) ui.Element {
+	c := ui.Current()
 	motions, ok := iconMotions[icon]
 	if !ok {
-		return ui.Icon(c, icon).FontSize(size).TextColor(col)
+		el := ui.Icon(icon).Style(s.FontSize(size))
+		switch x := col.(type) {
+		case s.Color:
+			return el.Style(s.TextColor(x))
+		case func() s.Color:
+			return el.Style(s.TextColor(x))
+		case *ui.Signal[s.Color]:
+			return el.Style(s.TextColor(x))
+		case *ui.Memo[s.Color]:
+			return el.Style(s.TextColor(x))
+		case *ui.AnimatedColor:
+			return el.Style(s.TextColor(x.Get))
+		}
+		return el
 	}
-	box := ui.Box(c).Size(size, size).Shrink(0)
-	st := ui.Local(box, "icon", func() *iconState { return &iconState{hot: hot} })
-	if hot && !(*st).hot {
-		(*st).start = c.Now()
-	}
-	(*st).hot = hot
-	start := (*st).start
+	box := ui.Box().Style(s.Width(size), s.Height(size), s.NoShrink(true))
+	var start time.Time
+	var curCol s.Color
+	ui.Watch(func() bool { return readBool(hot) }, func(on, prev bool) {
+		if on && !prev {
+			start = c.Now()
+			box.Repaint()
+		}
+	})
+	ui.Effect(func() {
+		_ = c.Theme()
+		curCol = readColor(col)
+		box.Repaint()
+	})
 	parts := partsOf(icon)
 	return box.Draw(func(pt *ui.Painter, r ui.Rect) {
 		t := pt.Now().Sub(start)
 		moving := !start.IsZero() && !pt.Preferences().ReduceMotion
 		k := r.W / 24
-		whole := ui.Transform{}
+		whole := ui.Identity
 		alpha := float32(1)
 		wholeSet := false
 		trims := map[int]float32{}
-		poses := map[int]ui.Transform{}
+		poses := map[int]ui.Matrix{}
 		if moving {
 			done := true
 			for _, mo := range motions {
@@ -252,9 +302,9 @@ func (m *mainUI) icon(c *ui.Context, icon *ui.SVG, size float32, col ui.Color, h
 				pt.AnimationFrame()
 			}
 		}
-		ink := col
+		ink := pt.Theme().Resolve(curCol)
 		if alpha < 1 {
-			ink = col.Alpha(float32(col.A) / 255 * alpha)
+			ink = ink.Alpha(float32(ink.A) / 255 * alpha)
 		}
 		paint := func() {
 			for i, part := range parts {
@@ -271,15 +321,15 @@ func (m *mainUI) icon(c *ui.Context, icon *ui.SVG, size float32, col ui.Color, h
 					pt.StrokePath(p, 2, ink)
 				}
 				if pose, ok := poses[n]; ok {
-					pt.Transform(pose, part.cx, part.cy, stroke)
+					pt.Transform(pose.Around(part.cx, part.cy), stroke)
 				} else {
 					stroke()
 				}
 			}
 		}
-		pt.Transform(ui.Scaling(k, k).Then(ui.Translation(r.X, r.Y)), 0, 0, func() {
+		pt.Transform(ui.Scaling(k, k).Then(ui.Translation(r.X, r.Y)), func() {
 			if wholeSet {
-				pt.Transform(whole, 12, 12, paint)
+				pt.Transform(whole.Around(12, 12), paint)
 				return
 			}
 			paint()
@@ -287,17 +337,22 @@ func (m *mainUI) icon(c *ui.Context, icon *ui.SVG, size float32, col ui.Color, h
 	})
 }
 
+// icon draws an icon of size DIPs in col, moving as hot turns true.
+func (m *mainUI) icon(icon *ui.SVG, size float32, col any, hot any) ui.Element {
+	return animIcon(icon, size, col, hot)
+}
+
 // at is the transform and opacity of a motion t into it, held back by
 // delay; px is how many DIPs an icon unit is, for the moves of a whole
 // icon, which are in DIPs. live reports it is still moving.
-func (mo iconMotion) at(t, delay time.Duration, px float32) (ui.Transform, float32, bool) {
+func (mo iconMotion) at(t, delay time.Duration, px float32) (ui.Matrix, float32, bool) {
 	t -= delay
 	if t <= 0 {
-		return ui.Transform{}, 1, true
+		return ui.Identity, 1, true
 	}
 	f := float32(t) / float32(mo.dur)
 	if f >= 1 {
-		return ui.Transform{}, 1, false
+		return ui.Identity, 1, false
 	}
 	switch mo.kind {
 	case iconTurn:
@@ -305,7 +360,7 @@ func (mo iconMotion) at(t, delay time.Duration, px float32) (ui.Transform, float
 	case iconWiggle:
 		return ui.Rotation(keyframes(f, []float32{0, 0.25, 0.55, 0.8, 1}, []float32{0, -12, 9, -4, 0}, ui.EaseInOut)), 1, true
 	case iconFlash:
-		return ui.Transform{}, keyframes(f, []float32{0, 0.2, 0.4, 0.6, 0.8, 1}, []float32{1, 0.3, 1, 0.3, 1, 1}, nil), true
+		return ui.Identity, keyframes(f, []float32{0, 0.2, 0.4, 0.6, 0.8, 1}, []float32{1, 0.3, 1, 0.3, 1, 1}, nil), true
 	}
 	// A nudge: out by 45%, back by the end, each half eased.
 	var e float32

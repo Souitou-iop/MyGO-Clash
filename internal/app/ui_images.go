@@ -5,6 +5,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -76,28 +77,55 @@ func svgImage(path string) *ui.SVG {
 
 // flag shows a country's flag from the bundled set. While masked it is a
 // neutral block: a blurred flag would still tell its colors.
-func (m *mainUI) flag(c *ui.Context, code string, masked bool) {
-	box := ui.Box(c).Size(26, 19.5).Radius(3).Clip().Shrink(0).Background(m.pal.Surface3).AlignItems(ui.Center).Justify(ui.Center)
-	if len(code) != 2 {
-		return
-	}
-	s := svgImage("assets/flags/" + strings.ToLower(code) + ".svg")
-	if s == nil {
-		return
-	}
-	// Hidden, a globe stands in for the country, the two crossfading.
+func (m *mainUI) flag(code any, masked any) {
+	box := ui.Box().Style(
+		style.Width(26), style.Height(19.5),
+		style.Radius(3), style.Overflow(style.Clip), style.NoShrink(true),
+		style.Background(m.cSurface3),
+		style.Align(style.Center), style.Justify(style.Center),
+	)
 	box.Children(func() {
-		if masked {
-			ui.Icon(c.Key("globe"), icGlobe).FontSize(12).TextColor(m.pal.Faint).Transition(flagFade)
-			return
-		}
-		ui.Image(c.Key("flag-"+code), s).Fill().Transition(flagFade)
+		ui.DynamicOn(func() string {
+			if readBool(masked) {
+				return "masked"
+			}
+			return "flag:" + readStr(code)
+		}, func(k string) {
+			if k == "masked" {
+				ui.Icon(icGlobe).Style(style.FontSize(12), style.TextColor(m.cFaint), flagFadeAttr)
+				return
+			}
+			cc := strings.TrimPrefix(k, "flag:")
+			if len(cc) != 2 {
+				return
+			}
+			s := svgImage("assets/flags/" + strings.ToLower(cc) + ".svg")
+			if s == nil {
+				return
+			}
+			ui.Image(s).Style(style.Width(style.Fill), style.Height(style.Fill), flagFadeAttr)
+		})
 	})
+}
+
+// readStr reads a static string, func() string, *ui.Signal[string], or *ui.Memo[string].
+func readStr(v any) string {
+	switch x := v.(type) {
+	case string:
+		return x
+	case func() string:
+		return x()
+	case *ui.Signal[string]:
+		return x.Get()
+	case *ui.Memo[string]:
+		return x.Get()
+	}
+	return ""
 }
 
 // logo shows a site's logo, or its initial when the app has none. Most
 // are vectors; the few brands with none are their sites' own icons.
-func (m *mainUI) logo(c *ui.Context, id, name string, size float32) {
+func (m *mainUI) logo(id, name string, size float32) {
 	var src ui.ImageSource
 	if s := svgImage("assets/logos/" + id + ".svg"); s != nil {
 		src = s
@@ -105,24 +133,30 @@ func (m *mainUI) logo(c *ui.Context, id, name string, size float32) {
 		src = b
 	}
 	if src != nil {
-		if ink, ok := logoPlates[id]; ok && ink == m.pal.Dark {
-			plate := ui.Hex("#f4f4f5")
+		ink, hasPlate := logoPlates[id]
+		if hasPlate {
+			plate := style.Hex("#f4f4f5")
 			if !ink {
-				plate = ui.Hex("#2b2b30")
+				plate = style.Hex("#2b2b30")
 			}
-			ui.Box(c).Size(size, size).Radius(size / 4.5).Background(plate).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Children(func() {
-				ui.Image(c, src).Size(size*0.72, size*0.72)
+			c := ui.Current()
+			ui.Show(func() bool { return ink == c.Theme().Dark }, func() {
+				ui.Box().Style(style.Width(size), style.Height(size), style.Radius(size/4.5), style.Background(plate), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).Children(func() {
+					ui.Image(func() ui.ImageSource { return src }).Style(style.Width(size*0.72), style.Height(size*0.72))
+				})
+			}, func() {
+				ui.Image(func() ui.ImageSource { return src }).Style(style.Width(size), style.Height(size), style.NoShrink(true))
 			})
 			return
 		}
-		ui.Image(c, src).Size(size, size).Shrink(0)
+		ui.Image(func() ui.ImageSource { return src }).Style(style.Width(size), style.Height(size), style.NoShrink(true))
 		return
 	}
 	initial := "?"
 	if r := []rune(name); len(r) > 0 {
 		initial = strings.ToUpper(string(r[0]))
 	}
-	ui.Box(c).Size(size, size).Radius(size / 4).Background(m.pal.Surface3).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Children(func() {
-		ui.Text(c, initial).FontSize(size * 0.6).FontWeight(700).TextColor(m.pal.TextMuted)
+	ui.Box().Style(style.Width(size), style.Height(size), style.Radius(size/4), style.Background(m.cSurface3), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).Children(func() {
+		ui.Text(initial).Style(style.FontSize(size*0.6), style.FontWeight(700), style.TextColor(style.Palette.TextMuted))
 	})
 }

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/mygo-clash/mygo-clash/internal/coremgr"
@@ -36,10 +37,12 @@ func ctyBench(tb testing.TB, cat, region string, busy bool) (*mainUI, *ui.Tester
 		}
 		s.rounds[st.ID] = r
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
 		m.frame++
 		m.pal = mainPalette(false, false, "", "")
-		ui.Column(c).Fill().Background(m.pal.Background).Children(func() { m.connectivityView(c) })
+		m.ensure()
+		m.palSig.Set(m.pal)
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(m.cBg)).Children(func() { m.connectivityView() })
 	}, 1400, 900)
 	return m, tt
 }

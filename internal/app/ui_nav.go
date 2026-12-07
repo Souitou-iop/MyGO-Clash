@@ -4,6 +4,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -41,15 +42,46 @@ type navEntry struct {
 
 // navState is where the navigation is, and where it was.
 type navState struct {
-	sub     map[string]string // the tab each place shows
-	hist    []navEntry
-	dir     float32 // 1: the place shown came from further down; -1 up
-	tabDir  float32 // 1: the tab shown came from further along; -1 back
-	instant bool    // the place shown took the place of a sheet that grew into it
-	ahead   string  // the place the navigation's selection went to, before the page
-	scrolls map[string]*ui.ScrollState
-	tabsW   float32 // the width of the tabs over a page's header
-	inTabs  bool    // a page shown as a tab is being built
+	sub      map[string]string // the tab each place shows
+	subVer   *ui.Signal[uint64]
+	hist     []navEntry
+	dir      float32 // 1: the place shown came from further down; -1 up
+	tabDir   float32 // 1: the tab shown came from further along; -1 back
+	instant  bool    // the place shown took the place of a sheet that grew into it
+	ahead    string  // the place the navigation's selection went to, before the page
+	aheadSig *ui.Signal[string]
+	scrolls  map[string]*ui.ScrollState
+	tabsW    float32 // the width of the tabs over a page's header
+	tabsWSig *ui.Signal[float32]
+	inTabs   bool // a page shown as a tab is being built
+}
+
+func (n *navState) ensure() {
+	if n.sub == nil {
+		n.sub = map[string]string{}
+	}
+	if n.subVer == nil {
+		n.subVer = ui.NewSignal[uint64](0)
+	}
+	if n.aheadSig == nil {
+		n.aheadSig = ui.NewSignal(n.ahead)
+	}
+	if n.tabsWSig == nil {
+		n.tabsWSig = ui.NewSignal(n.tabsW)
+	}
+}
+
+func (m *mainUI) setNavAhead(ahead string) {
+	m.nav.ensure()
+	m.nav.ahead = ahead
+	m.nav.aheadSig.Set(ahead)
+}
+
+func (m *mainUI) navTabsW() float32 {
+	if m.nav.tabsWSig != nil {
+		return m.nav.tabsWSig.Get()
+	}
+	return m.nav.tabsW
 }
 
 // placeOf is the place and the tab of a page, as links name it.
@@ -70,18 +102,18 @@ func placeOf(page string) (place, tab string) {
 
 // placePages are the pages a place shows, as the settings' layout lists
 // the navigation: the place itself, or the pages that are its tabs.
-func placePages(place string) []string {
-	switch place {
+func placePages(page string) []string {
+	switch page {
 	case "activity":
-		return placeTabs[place]
+		return placeTabs[page]
 	}
-	return []string{place}
+	return []string{page}
 }
 
 // navPages are the pages the user keeps in the navigation, as its layout
 // setting lists them.
 func (m *mainUI) navPages() []string {
-	if nav := m.st.UI.Nav; len(nav) > 0 {
+	if nav := m.settingsRead().UI.Nav; len(nav) > 0 {
 		return nav
 	}
 	return pages
@@ -136,6 +168,9 @@ func (m *mainUI) tabsOf(place string) []string {
 // subOf is the tab a place shows.
 func (m *mainUI) subOf(place string) string {
 	tabs := m.tabsOf(place)
+	if m.nav.subVer != nil {
+		_ = m.nav.subVer.Get()
+	}
 	if t := m.nav.sub[place]; slices.Contains(tabs, t) {
 		return t
 	}
@@ -148,7 +183,7 @@ func (m *mainUI) subOf(place string) string {
 // showing reports whether a page shows: its place, and its tab.
 func (m *mainUI) showing(page string) bool {
 	pl, tab := placeOf(page)
-	return m.page == pl && (tab == "" || m.subOf(pl) == tab)
+	return m.curPage() == pl && (tab == "" || m.subOf(pl) == tab)
 }
 
 // navOrder is the order of the places down the navigation.
@@ -169,9 +204,7 @@ func (m *mainUI) navOrder() []string {
 // back to, with the tile whose sheet grew into the new place, if any.
 func (m *mainUI) show(place, tab, tile string, back bool) {
 	n := &m.nav
-	if n.sub == nil {
-		n.sub = map[string]string{}
-	}
+	n.ensure()
 	if place == "" {
 		return
 	}
@@ -204,9 +237,14 @@ func (m *mainUI) show(place, tab, tile string, back bool) {
 	}
 	if tab != "" {
 		n.sub[place] = tab
+		n.subVer.Update(func(v uint64) uint64 { return v + 1 })
 	}
 	n.instant, n.ahead = tile != "" && !back, ""
+	n.aheadSig.Set("")
 	m.page = place
+	if m.pageSig != nil {
+		m.pageSig.Set(place)
+	}
 }
 
 // goBack goes back to the place left last, the way it came reversed; to
@@ -234,7 +272,7 @@ func (m *mainUI) keepScroll(key string) *ui.ScrollState {
 	}
 	s := n.scrolls[key]
 	if s == nil {
-		s = &ui.ScrollState{}
+		s = ui.NewScrollState()
 		n.scrolls[key] = s
 	}
 	return s
@@ -243,6 +281,12 @@ func (m *mainUI) keepScroll(key string) *ui.ScrollState {
 // navSelected is the place the navigation shows selected: where it went,
 // ahead of the page while a sheet grows into it.
 func (m *mainUI) navSelected() string {
+	if m.nav.aheadSig != nil {
+		if a := m.nav.aheadSig.Get(); a != "" {
+			return a
+		}
+		return m.curPage()
+	}
 	if m.nav.ahead != "" {
 		return m.nav.ahead
 	}
@@ -251,43 +295,72 @@ func (m *mainUI) navSelected() string {
 
 // tabbed is a place of tabs: the tab shown, which comes in from the side
 // of the tabs it lies on, and over its header the tabs, which stay.
-func (m *mainUI) tabbed(c *ui.Context, place string, views map[string]func()) {
+func (m *mainUI) tabbed(place string, views map[string]func()) {
+	c := ui.Current()
 	n := &m.nav
-	tabs := m.tabsOf(place)
-	sub := m.subOf(place)
-	dx := 14 * n.tabDir
-	if c.Direction() == ui.RightToLeft {
-		dx = -dx
-	}
-	host := ui.Box(c.Key("tabs-" + place)).Grow(1).Basis(0).MinHeight(0).MinWidth(0)
-	host.ChildExit(ui.Motion{X: -dx})
+	n.ensure()
+	host := ui.Box().Key("tabs-" + place).Style(style.Grow(1), style.Basis(0), style.MinHeight(0), style.MinWidth(0))
+	host.ChildExit(style.Dynamic(func() style.Attr {
+		dx := 14 * n.tabDir
+		if c.Direction() == ui.RightToLeft {
+			dx = -dx
+		}
+		return style.Of(style.Opacity(0), style.X(-dx))
+	}))
 	host.Children(func() {
-		page := ui.Column(c.Key("tab-" + sub)).Absolute().Left(0).Top(0).Right(0).Bottom(0)
-		page.Transition(ui.ElementTransition{Enter: &ui.Motion{X: dx}, Exit: &ui.Motion{X: -dx}, Duration: pageMotion, Ease: easeOut})
-		page.Children(func() {
-			n.inTabs = len(tabs) > 1
-			if fn := views[sub]; fn != nil {
-				fn()
+		ui.DynamicOn(func() string { return m.subOf(place) }, func(sub string) {
+			dx := 14 * n.tabDir
+			if ui.Untrack(func() ui.Direction { return c.Direction() }) == ui.RightToLeft {
+				dx = -dx
 			}
-			n.inTabs = false
+			tabs := ui.Untrack(func() []string { return m.tabsOf(place) })
+			page := ui.Column().Style(
+				style.Position(style.Absolute), style.Left(0), style.Top(0), style.Right(0), style.Bottom(0),
+				style.Enter(style.Opacity(0), style.X(dx)),
+				style.Exit(style.Opacity(0), style.X(-dx)),
+				ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: pageMotion, Ease: easeOut}}),
+			)
+			page.Children(func() {
+				n.inTabs = len(tabs) > 1
+				if fn := views[sub]; fn != nil {
+					fn()
+				}
+				n.inTabs = false
+			})
 		})
-		if len(tabs) < 2 {
-			n.tabsW = 0
-			return
-		}
-		labels := make([]string, len(tabs))
-		for i, t := range tabs {
-			labels[i] = m.tabLabel(t)
-		}
-		bar := c.TitleBar()
-		row := ui.Row(c.Key("tabbar")).Absolute().Top(0).Start(16).Height(max(bar.Height, 44) + 8).AlignItems(ui.Center)
-		row.Children(func() {
-			sel := slices.Index(tabs, sub)
-			if m.tabs(c, "tabs", &sel, labels...) {
-				m.show(place, tabs[sel], "", false)
+		ui.DynamicOn(func() int { return len(m.tabsOf(place)) }, func(count int) {
+			if count < 2 {
+				n.tabsW = 0
+				ui.Watch(func() int { return 0 }, func(_, _ int) {
+					n.tabsWSig.Set(0)
+				})
+				return
 			}
+			tabs := ui.Untrack(func() []string { return m.tabsOf(place) })
+			labels := make([]any, len(tabs))
+			for i, t := range tabs {
+				labels[i] = func() string { return m.tabLabel(t) }
+			}
+			bar := c.TitleBar()
+			row := ui.Row().Key("tabbar").Style(
+				style.Position(style.Absolute), style.Top(0), style.InsetStart(16),
+				style.Height(func() float32 { return max(bar.Get().Height, 44) + 8 }),
+				style.Align(style.Center),
+			)
+			rowSize := row.Size()
+			ui.Watch(func() float32 { return rowSize.Get().Width }, func(w, _ float32) {
+				n.tabsW = w
+				n.tabsWSig.Set(w)
+			})
+			row.Children(func() {
+				sel := func() int { return slices.Index(tabs, m.subOf(place)) }
+				m.tabs("tabs", sel, func(i int) {
+					if i >= 0 && i < len(tabs) {
+						m.show(place, tabs[i], "", false)
+					}
+				}, labels...)
+			})
 		})
-		n.tabsW = row.LayoutBounds().W
 	})
 }
 

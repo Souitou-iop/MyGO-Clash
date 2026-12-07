@@ -43,6 +43,7 @@ type trayUI struct {
 	timer        *time.Timer
 	painting     bool
 	paintDirty   bool
+	paintDone    chan struct{}
 	paintedKey   paintKey
 	iconCache    map[art.Variant][]byte
 
@@ -65,6 +66,7 @@ type trayUI struct {
 	countersFn   func() (map[string]ifBytes, error)
 	primeDelay   time.Duration
 	samplePeriod time.Duration
+	osName       string // test override; empty uses runtime.GOOS
 }
 
 var template = runtime.GOOS == "darwin"
@@ -484,8 +486,21 @@ func (t *trayUI) counters() (map[string]ifBytes, error) {
 	return ifCounters()
 }
 
+// canShowSpeed reports whether tray traffic speed beside the icon is
+// supported on this OS. Only macOS renders wide template status icons;
+// Windows and Linux force tray icons into a square slot.
+func (t *trayUI) canShowSpeed() bool {
+	if t == nil {
+		return false
+	}
+	if t.osName != "" {
+		return t.osName == "darwin"
+	}
+	return runtime.GOOS == "darwin"
+}
+
 func (t *trayUI) speed(on bool) {
-	if t == nil || (t.tray == nil && t.setIcon == nil) || (runtime.GOOS != "darwin" && t.setIcon == nil) {
+	if t == nil || (t.tray == nil && t.setIcon == nil) || !t.canShowSpeed() {
 		return
 	}
 	t.mu.Lock()
@@ -598,7 +613,7 @@ func (t *trayUI) speed(on bool) {
 // refreshSpeed picks the source of the rate and repaints if the text
 // changed.
 func (t *trayUI) refreshSpeed() {
-	if t == nil {
+	if t == nil || !t.canShowSpeed() {
 		return
 	}
 	s := t.a.snapshot()
@@ -688,7 +703,7 @@ func (t *trayUI) currentPaintKeyLocked() paintKey {
 	if v < 0 {
 		v = art.Off
 	}
-	showSpeed := t.speedOn && t.speedPrimed
+	showSpeed := t.canShowSpeed() && t.speedOn && t.speedPrimed
 	k := paintKey{
 		ok:      true,
 		variant: v,
@@ -736,15 +751,36 @@ func (t *trayUI) schedulePaint() {
 		return
 	}
 	t.painting = true
+	done := make(chan struct{})
+	t.paintDone = done
 	t.mu.Unlock()
-	go t.paintLoop()
+	go t.paintLoop(done)
 }
 
-func (t *trayUI) paintLoop() {
+func (t *trayUI) waitPaint() {
+	if t == nil {
+		return
+	}
+	for {
+		t.mu.Lock()
+		done := t.paintDone
+		t.mu.Unlock()
+		if done == nil {
+			return
+		}
+		<-done
+	}
+}
+
+func (t *trayUI) paintLoop(done chan struct{}) {
 	for {
 		t.mu.Lock()
 		if !t.paintDirty {
 			t.painting = false
+			if t.paintDone == done {
+				t.paintDone = nil
+			}
+			close(done)
 			t.mu.Unlock()
 			return
 		}

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -16,17 +17,20 @@ import (
 // can't grow past the window's height, it scrolls inside instead.
 func TestLongDropdownStaysInItsWindow(t *testing.T) {
 	m := &mainUI{}
-	val := "Pick"
+	val := ui.NewSignal("Pick")
 	opts := make([]string, 30)
 	for i := range opts {
 		opts[i] = fmt.Sprintf("Choice%02d", i)
 	}
-	view := func(c *ui.Context) {
+	view := func() {
+		c := ui.Current()
 		m.frame++
 		m.pal = mainPalette(false, false, "", "")
+		m.ensure()
+		m.palSig.Set(m.pal)
 		c.SetTheme(m.pal.Theme)
-		ui.Column(c).Fill().Justify(ui.End).Padding(20).Children(func() {
-			dropdown(c.Key("d"), &val, opts).Width(200)
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Justify(s.End), s.Padding(20)).Children(func() {
+			dropdown(val, opts).Style(s.Width(200))
 		})
 	}
 	tt := ui.NewTester(view, 400, 300)
@@ -49,13 +53,13 @@ func TestLongDropdownStaysInItsWindow(t *testing.T) {
 	}
 	x, y := first.X+first.W/2, first.Y+first.H/2
 	for range 20 {
-		tt.Scroll(x, y, 0, 120)
+		tt.Scroll(ui.Point{X: x, Y: y}, 0, 120)
 	}
 	if err := tt.Click("Choice29"); err != nil {
 		t.Fatalf("the list does not scroll to its end: %v", err)
 	}
-	if val != "Choice29" {
-		t.Errorf("chose %q, want Choice29", val)
+	if val.Peek() != "Choice29" {
+		t.Errorf("chose %q, want Choice29", val.Peek())
 	}
 }
 
@@ -63,13 +67,18 @@ func TestLongDropdownStaysInItsWindow(t *testing.T) {
 // and choosing in it still changes the value.
 func TestDropdownOpensAndClosesWithMotion(t *testing.T) {
 	m := &mainUI{}
-	val := "Inline"
+	val := ui.NewSignal("Inline")
 	opts := []string{"Submenu", "Inline", "Hidden"}
-	view := func(c *ui.Context) {
+	view := func() {
+		c := ui.Current()
 		m.frame++
 		m.pal = mainPalette(false, false, "", "")
+		m.ensure()
+		m.palSig.Set(m.pal)
 		c.SetTheme(m.pal.Theme)
-		ui.Column(c).Fill().Padding(40).Children(func() { dropdown(c.Key("d"), &val, opts).Width(200) })
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(40)).Children(func() {
+			dropdown(val, opts).Style(s.Width(200))
+		})
 	}
 	tt := ui.NewTester(view, 400, 300)
 	tt.Frame()
@@ -102,8 +111,8 @@ func TestDropdownOpensAndClosesWithMotion(t *testing.T) {
 	if err := tt.Click("Hidden"); err != nil {
 		t.Fatal(err)
 	}
-	if val != "Hidden" {
-		t.Errorf("chose %q, want Hidden", val)
+	if val.Peek() != "Hidden" {
+		t.Errorf("chose %q, want Hidden", val.Peek())
 	}
 	tt.Advance(40 * time.Millisecond)
 	shot("closing")
@@ -124,19 +133,20 @@ func TestDropdownOpensAndClosesWithMotion(t *testing.T) {
 func TestButtonMenuOpensAndClosesWithMotion(t *testing.T) {
 	m := &mainUI{}
 	chosen := ""
-	view := func(c *ui.Context) {
+	view := func() {
+		c := ui.Current()
 		m.frame++
 		m.pal = mainPalette(false, false, "", "")
 		c.SetTheme(m.pal.Theme)
-		ui.Row(c).Fill().Padding(40).Justify(ui.End).Children(func() {
-			ui.Button(c.Key("more"), "More").PopoverMenuButton(func(menu *ui.Menu) {
-				if menu.Item("Export").Chosen() {
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(40), s.Justify(s.End)).Children(func() {
+			ui.Button("More").Key("more").PopoverMenuButton(func(menu *ui.Menu) {
+				menu.Item("Export").OnClick(func() {
 					chosen = "Export"
-				}
-				if menu.Item("Clear").Chosen() {
+				})
+				menu.Item("Clear").OnClick(func() {
 					chosen = "Clear"
-				}
-			}, menuOptions(c))
+				})
+			}, menuOptions())
 		})
 	}
 	tt := ui.NewTester(view, 400, 300)

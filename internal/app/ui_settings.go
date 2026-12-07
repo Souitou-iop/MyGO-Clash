@@ -9,9 +9,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 
@@ -65,6 +65,129 @@ type settingsPage struct {
 	uwpQ     string
 	autoOpen bool
 	autoKnow bool
+
+	dialogSig          *ui.Signal[string]
+	bindingsVer        *ui.Signal[uint64]
+	recordingSig       *ui.Signal[string]
+	fontSig            *ui.Signal[string]
+	spHostSig          *ui.Signal[string]
+	spGuardSig         *ui.Signal[bool]
+	spPACSig           *ui.Signal[bool]
+	spUseDefBypassSig  *ui.Signal[bool]
+	spNowSig           *ui.Signal[*string]
+	spBypassSig        *ui.Signal[string]
+	guardSig           *ui.Signal[string]
+	pacOpenSig         *ui.Signal[bool]
+	tunStackSig        *ui.Signal[string]
+	tunDevSig          *ui.Signal[string]
+	tunAutoRouteSig    *ui.Signal[bool]
+	tunStrictRouteSig  *ui.Signal[bool]
+	tunAutoDetectSig   *ui.Signal[bool]
+	tunAutoRedirectSig *ui.Signal[bool]
+	hijackSig          *ui.Signal[string]
+	excludeSig         *ui.Signal[string]
+	mtuSig             *ui.Signal[string]
+	lanUserSig         *ui.Signal[string]
+	lanPassSig         *ui.Signal[string]
+	lanShownSig        *ui.Signal[bool]
+	clashSocksOnSig    *ui.Signal[bool]
+	clashHttpOnSig     *ui.Signal[bool]
+	clashRedirOnSig    *ui.Signal[bool]
+	clashTproxyOnSig   *ui.Signal[bool]
+	portsVer           *ui.Signal[uint64]
+	inUseVer           *ui.Signal[uint64]
+	ctrlEnabledSig     *ui.Signal[bool]
+	ctrlAddrSig        *ui.Signal[string]
+	ctrlSecretSig      *ui.Signal[string]
+	ctrlPrivSig        *ui.Signal[bool]
+	originsSig         *ui.Signal[string]
+	uisSig             *ui.Signal[[]string]
+	newUISig           *ui.Signal[string]
+	testURLSig         *ui.Signal[string]
+	ifacesSig          *ui.Signal[[]NetIface]
+	geoSig             *ui.Signal[[]GeoFile]
+	geoBusySig         *ui.Signal[bool]
+	busySig            *ui.Signal[string]
+	uwpVer             *ui.Signal[uint64]
+	uwpErrSig          *ui.Signal[string]
+	uwpQSig            *ui.Signal[string]
+	uwpAppsSig         *ui.Signal[[]uwp.StoreApp]
+	autoOpenSig        *ui.Signal[bool]
+	updVer             *ui.Signal[uint64]
+}
+
+func (s *settingsPage) ensure() *settingsPage {
+	if s.dialogSig == nil {
+		s.dialogSig = ui.NewSignal(s.dialog)
+		s.bindingsVer = ui.NewSignal[uint64](0)
+		s.recordingSig = ui.NewSignal(s.recording)
+		s.fontSig = ui.NewSignal(s.font)
+		s.spHostSig = ui.NewSignal(s.sp.Host)
+		s.spGuardSig = ui.NewSignal(s.sp.Guard)
+		s.spPACSig = ui.NewSignal(s.sp.PAC)
+		s.spUseDefBypassSig = ui.NewSignal(s.sp.UseDefaultBypass)
+		s.spNowSig = ui.NewSignal(s.spNow)
+		s.spBypassSig = ui.NewSignal(s.spBypass)
+		s.guardSig = ui.NewSignal(s.guard)
+		s.pacOpenSig = ui.NewSignal(s.pacOpen)
+		s.tunStackSig = ui.NewSignal(s.tun.Stack)
+		s.tunDevSig = ui.NewSignal(s.tun.Device)
+		s.tunAutoRouteSig = ui.NewSignal(s.tun.AutoRoute)
+		s.tunStrictRouteSig = ui.NewSignal(s.tun.StrictRoute)
+		s.tunAutoDetectSig = ui.NewSignal(s.tun.AutoDetectInterface)
+		s.tunAutoRedirectSig = ui.NewSignal(s.tun.AutoRedirect)
+		s.hijackSig = ui.NewSignal(s.hijack)
+		s.excludeSig = ui.NewSignal(s.exclude)
+		s.mtuSig = ui.NewSignal(s.mtu)
+		s.lanUserSig = ui.NewSignal(s.lan.Username)
+		s.lanPassSig = ui.NewSignal(s.lan.Password)
+		s.lanShownSig = ui.NewSignal(s.lanShown)
+		s.clashSocksOnSig = ui.NewSignal(s.clash.SocksEnabled)
+		s.clashHttpOnSig = ui.NewSignal(s.clash.HTTPEnabled)
+		s.clashRedirOnSig = ui.NewSignal(s.clash.RedirEnabled)
+		s.clashTproxyOnSig = ui.NewSignal(s.clash.TProxyEnabled)
+		s.portsVer = ui.NewSignal[uint64](0)
+		s.inUseVer = ui.NewSignal[uint64](0)
+		s.ctrlEnabledSig = ui.NewSignal(s.ctrl.Enabled)
+		s.ctrlAddrSig = ui.NewSignal(s.ctrl.Address)
+		s.ctrlSecretSig = ui.NewSignal(s.ctrl.Secret)
+		s.ctrlPrivSig = ui.NewSignal(s.ctrl.AllowPrivateNetwork)
+		s.originsSig = ui.NewSignal(s.origins)
+		s.uisSig = ui.NewSignalFunc(s.uis, nil)
+		s.newUISig = ui.NewSignal(s.newUI)
+		s.testURLSig = ui.NewSignal(s.testURL)
+		s.ifacesSig = ui.NewSignalFunc(s.ifaces, nil)
+		s.geoSig = ui.NewSignalFunc(s.geo, nil)
+		s.geoBusySig = ui.NewSignal(s.geoBusy)
+		s.busySig = ui.NewSignal(s.busy)
+		s.uwpVer = ui.NewSignal[uint64](0)
+		s.uwpErrSig = ui.NewSignal(s.uwpErr)
+		s.uwpQSig = ui.NewSignal(s.uwpQ)
+		s.uwpAppsSig = ui.NewSignalFunc(s.uwpApps, nil)
+		s.autoOpenSig = ui.NewSignal(s.autoOpen)
+		s.updVer = ui.NewSignal[uint64](0)
+	}
+	return s
+}
+
+func (s *settingsPage) openDlg(name string) {
+	s.ensure()
+	s.dialog = name
+	s.dialogSig.Set(name)
+}
+
+func (s *settingsPage) closeDlg(name string) {
+	s.ensure()
+	if name == "" || s.dialogSig.Peek() == name || s.dialog == name {
+		s.dialog = ""
+		s.dialogSig.Set("")
+	}
+}
+
+func (s *settingsPage) setBusy(key string) {
+	s.ensure()
+	s.busy = key
+	s.busySig.Set(key)
 }
 
 var settingsTabs = []string{"general", "network", "clash", "sync", "advanced"}
@@ -120,45 +243,111 @@ func mergePatch(st *config.Settings, patch map[string]any) {
 func (m *mainUI) set(path string, v any) { m.patch(patchPath(path, v)) }
 
 // section is a titled box of settings.
-func (m *mainUI) section(c *ui.Context, key, title string, rows func()) {
-	ui.Column(c.Key(key)).Gap(8).Children(func() {
-		ui.Text(c, title).FontSize(12).FontWeight(600).TextColor(m.pal.TextMuted).PaddingStart(2)
-		m.rows(c, "rows", rows)
+func (m *mainUI) section(key, title any, rows func()) {
+	ui.Column().Key(key).Style(style.Gap(8)).Children(func() {
+		ui.Text(readStrFn(title)).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(style.Palette.TextMuted), style.PaddingStart(2))
+		m.rows("rows", rows)
 	})
 }
 
 // swRow is a setting turned on and off.
-func (m *mainUI) swRow(c *ui.Context, key, label, desc string, on bool, path string) {
-	m.setting(c, key, label, desc, func() {
-		v := on
-		if ui.Switch(c.Key("sw"), &v).Label(label).Changed() {
-			m.set(path, v)
-		}
+func (m *mainUI) swRow(key, label, desc any, on any, path string) {
+	m.setting(key, label, desc, func() {
+		onFn := func() bool { return readBool(on) }
+		sw := ui.NewSignal(ui.Untrack(onFn))
+		ui.Watch(onFn, setVal(sw))
+		ui.Switch(sw, "").Key("sw").Label(readStrFn(label)).OnChange(func() {
+			m.set(path, sw.Peek())
+		})
 	})
 }
 
-// selRow is a setting chosen from a few, values shown by their labels.
-func selRow[T comparable](m *mainUI, c *ui.Context, key, label, desc string, cur T, values []T, labels []string, path string, width float32) {
-	m.setting(c, key, label, desc, func() {
-		m.selectOf(c, cur, values, labels, width, func(v T) { m.set(path, v) })
+func readAny(v any) any {
+	switch x := v.(type) {
+	case func() string:
+		if x != nil {
+			return x()
+		}
+	case func() int:
+		if x != nil {
+			return x()
+		}
+	case func() bool:
+		if x != nil {
+			return x()
+		}
+	case *ui.Signal[string]:
+		if x != nil {
+			return x.Get()
+		}
+	case *ui.Signal[int]:
+		if x != nil {
+			return x.Get()
+		}
+	case *ui.Signal[bool]:
+		if x != nil {
+			return x.Get()
+		}
+	}
+	return v
+}
+
+func readStrList(v any) []string {
+	switch x := v.(type) {
+	case []string:
+		return x
+	case func() []string:
+		if x != nil {
+			return x()
+		}
+	case *ui.Signal[[]string]:
+		if x != nil {
+			return x.Get()
+		}
+	}
+	return nil
+}
+
+func selRow(m *mainUI, key, label, desc any, cur any, values any, labels any, path string, width float32) {
+	m.setting(key, label, desc, func() {
+		m.selectOf(cur, values, labels, width, func(v any) { m.set(path, v) })
 	})
 }
 
 // selectOf is a drop-down of values shown by their labels.
-func (m *mainUI) selectOf(c *ui.Context, cur any, values any, labels []string, width float32, pick any) {
-	vals := toAnySlice(values)
-	i := slices.IndexFunc(vals, func(v any) bool { return v == cur })
-	shown := ""
-	if i >= 0 {
-		shown = labels[i]
-	} else if len(labels) > 0 {
-		shown = labels[0]
+func (m *mainUI) selectOf(cur any, values any, labels any, width float32, pick any) {
+	valsFn := func() []any {
+		if fn, ok := values.(func() []string); ok && fn != nil {
+			return toAnySlice(fn())
+		}
+		if fn, ok := values.(func() []int); ok && fn != nil {
+			return toAnySlice(fn())
+		}
+		return toAnySlice(values)
 	}
-	if dropdown(c.Key("sel"), &shown, labels).Width(width).Changed() {
-		if j := slices.Index(labels, shown); j >= 0 {
+	labelsFn := func() []string { return readStrList(labels) }
+	shownFn := func() string {
+		c := readAny(cur)
+		vals := valsFn()
+		lbls := labelsFn()
+		i := slices.IndexFunc(vals, func(v any) bool { return v == c })
+		if i >= 0 && i < len(lbls) {
+			return lbls[i]
+		}
+		if len(lbls) > 0 {
+			return lbls[0]
+		}
+		return ""
+	}
+	shown := ui.NewSignal(ui.Untrack(shownFn))
+	ui.Watch(shownFn, setVal(shown))
+	dropdown(shown, labelsFn).Style(style.Width(width)).OnChange(func() {
+		lbls := ui.Untrack(labelsFn)
+		vals := ui.Untrack(valsFn)
+		if j := slices.Index(lbls, shown.Peek()); j >= 0 && j < len(vals) {
 			callPick(pick, vals[j])
 		}
-	}
+	})
 }
 
 func toAnySlice(v any) []any {
@@ -191,88 +380,109 @@ func callPick(pick, v any) {
 		f(v.(string))
 	case func(int):
 		f(v.(int))
-	case func(bool):
-		f(v.(bool))
+	case func(any):
+		f(v)
 	}
 }
 
 // numberIn is a field of a whole number in a range, saved when it is left
 // or Enter is pressed.
-func (m *mainUI) numberIn(c *ui.Context, key string, cur, lo, hi int, width float32, save func(int)) {
-	s := &m.settings
-	if s.nums == nil {
-		s.nums = map[string]string{}
-	}
-	text, ok := s.nums[key]
-	if !ok {
-		text = strconv.Itoa(cur)
-	}
-	in := ui.TextInput(c.Key("num-"+key), &text).Width(width).FontFeatures("tnum")
-	s.nums[key] = text
-	if !in.Focused() && !in.Submitted() {
-		if n, err := strconv.Atoi(strings.TrimSpace(text)); err == nil && n != cur && n >= lo && n <= hi {
-			save(n)
+func (m *mainUI) numberIn(key string, cur any, lo, hi int, width float32, save func(int)) {
+	curFn := func() int { return readInt(cur) }
+	text := ui.NewSignal(strconv.Itoa(ui.Untrack(curFn)))
+	focused := false
+	ui.Watch(curFn, func(v, _ int) {
+		if !focused {
+			text.Set(strconv.Itoa(v))
 		}
-		if !in.Focused() {
-			delete(s.nums, key)
-		}
-		return
-	}
-	if in.Submitted() {
-		if n, err := strconv.Atoi(strings.TrimSpace(text)); err == nil && n >= lo && n <= hi && n != cur {
+	})
+	commit := func() {
+		if n, err := strconv.Atoi(strings.TrimSpace(text.Peek())); err == nil && n >= lo && n <= hi && n != ui.Untrack(curFn) {
 			save(n)
 		}
 	}
+	in := ui.TextInput(text).OnSubmit(commit)
+	in.Key("num-" + key).Style(style.Width(width), style.FontFeatures("tnum"))
+	in.OnFocus(func(f bool) {
+		focused = f
+		if !f {
+			commit()
+		}
+	})
 }
 
-func (m *mainUI) settingsView(c *ui.Context) {
-	s, p := &m.settings, m.pal
-	conflicts := len(m.sy.Conflicts)
-	m.header(c, locales.NavSettings(), nil)
-	tab := max(0, slices.Index(settingsTabs, m.tab))
-	labels := []string{locales.SettingsTabGeneral(), locales.SettingsTabNetwork(), locales.SettingsTabClash(), locales.SettingsTabSync(), locales.SettingsTabAdvanced()}
-	if conflicts > 0 {
-		labels[3] += fmt.Sprintf(" (%d)", conflicts)
+func (m *mainUI) settingsTabRead() string {
+	if m.tabSig != nil {
+		return m.tabSig.Get()
+	}
+	return m.tab
+}
+
+func (m *mainUI) settingsView() {
+	c := ui.Current()
+	m.ensure()
+	s := m.settings.ensure()
+	m.header(locales.NavSettings, nil)
+	tabIdxFn := func() int {
+		return max(0, slices.Index(settingsTabs, m.settingsTabRead()))
+	}
+	syncLabelFn := func() string {
+		if n := len(m.syRead().Conflicts); n > 0 {
+			return locales.SettingsTabSync() + fmt.Sprintf(" (%d)", n)
+		}
+		return locales.SettingsTabSync()
 	}
 	// The tabs line up with the column of settings under them.
-	ui.Row(c).Padding(0, 22, 6).Shrink(0).Justify(ui.Center).Children(func() {
-		ui.Row(c).Grow(1).MaxWidth(formWidth).Children(func() {
-			was := tab
-			if m.tabs(c, "tabs", &tab, labels...) {
-				m.tab = settingsTabs[tab]
+	ui.Row().Style(style.Padding(0, 22, 6), style.NoShrink(true), style.Justify(style.Center)).Children(func() {
+		ui.Row().Style(style.Grow(1), style.MaxWidth(formWidth)).Children(func() {
+			m.tabs("tabs", tabIdxFn, func(tab int) {
+				if tab < 0 || tab >= len(settingsTabs) {
+					return
+				}
+				was := max(0, slices.Index(settingsTabs, m.tab))
 				s.tabDir = 1
 				if tab < was {
 					s.tabDir = -1
 				}
-			}
+				m.setTab(settingsTabs[tab])
+			}, locales.SettingsTabGeneral, locales.SettingsTabNetwork, locales.SettingsTabClash, syncLabelFn, locales.SettingsTabAdvanced)
 		})
 	})
 	// A tab comes in from the side of the tabs it lies on.
-	dx := 14 * s.tabDir
-	if c.Direction() == ui.RightToLeft {
-		dx = -dx
-	}
-	host := ui.Box(c.Key("settings-tabs")).Grow(1).Basis(0).MinHeight(0).ChildExit(ui.Motion{X: -dx})
+	host := ui.Box().Key("settings-tabs").Style(style.Grow(1), style.Basis(0), style.MinHeight(0))
 	host.Children(func() {
-		ui.Scroll(c.Key("settings-"+m.tab)).TrackScroll(m.keepScroll("settings-"+m.tab)).Absolute().Left(0).Top(0).Right(0).Bottom(0).Padding(8, 22, 26).
-			Transition(ui.ElementTransition{Enter: &ui.Motion{X: dx}, Exit: &ui.Motion{X: -dx}, Duration: pageMotion, Ease: easeOut}).Children(func() {
-			formColumn(c).Children(func() {
-				switch m.tab {
-				case "network":
-					m.networkTab(c)
-				case "clash":
-					m.clashTab(c)
-				case "sync":
-					m.syncTab(c)
-				case "advanced":
-					m.advancedTab(c)
-				default:
-					m.generalTab(c)
-				}
+		ui.DynamicOn(m.settingsTabRead, func(tab string) {
+			if tab == "" {
+				tab = settingsTabs[0]
+			}
+			dx := 14 * s.tabDir
+			if c.Direction() == ui.RightToLeft {
+				dx = -dx
+			}
+			ui.ScrollView().Key("settings-"+tab).TrackScroll(m.keepScroll("settings-"+tab)).Style(
+				style.Position(style.Absolute), style.Left(0), style.Top(0), style.Right(0), style.Bottom(0),
+				style.Padding(8, 22, 26),
+				style.Enter(style.X(dx), style.Opacity(0)),
+				style.Exit(style.X(-dx), style.Opacity(0)),
+				ui.Animate(&ui.Transition{Position: true, Size: true, Colors: true, Shadow: true, Pose: true, Opacity: true, Animation: ui.Animation{Duration: pageMotion, Ease: easeOut}}),
+			).Children(func() {
+				formColumn().Children(func() {
+					switch tab {
+					case "network":
+						m.networkTab()
+					case "clash":
+						m.clashTab()
+					case "sync":
+						m.syncTab()
+					case "advanced":
+						m.advancedTab()
+					default:
+						m.generalTab()
+					}
+				})
 			})
 		})
 	})
-	_ = p
 }
 
 // ---- General ----
@@ -290,172 +500,228 @@ var languageNames = []struct{ value, label string }{
 	{"id", "Bahasa Indonesia"}, {"vi", "Tiếng Việt"}, {"fa", "فارسی"}, {"ar", "العربية"},
 }
 
-func (m *mainUI) generalTab(c *ui.Context) {
-	s, p, a, st := &m.settings, m.pal, m.a, m.st
-	m.section(c, "interface", locales.SettingsInterface(), func() {
+func (m *mainUI) generalTab() {
+	s, a := m.settings.ensure(), m.a
+	m.section("interface", locales.SettingsInterface, func() {
 		langs := []string{""}
-		names := []string{locales.SettingsFollowSystem()}
-		for _, l := range languageNames {
-			langs, names = append(langs, l.value), append(names, l.label)
+		langLabelsFn := func() []string {
+			names := []string{locales.SettingsFollowSystem()}
+			for _, l := range languageNames {
+				names = append(names, l.label)
+			}
+			return names
 		}
-		selRow(m, c, "language", locales.SettingsLanguage(), "", st.Language, langs, names, "language", 190)
-		m.setting(c, "theme", locales.SettingsTheme(), "", func() {
-			themes := []string{"system", "light", "dark"}
-			if i := m.segmented(c, "theme", max(0, slices.Index(themes, st.Theme)), locales.SettingsFollowSystem(), locales.SettingsLight(), locales.SettingsDark()); i >= 0 {
+		for _, l := range languageNames {
+			langs = append(langs, l.value)
+		}
+		selRow(m, "language", locales.SettingsLanguage, "", func() string { return m.settingsRead().Language }, langs, langLabelsFn, "language", 190)
+		themes := []string{"system", "light", "dark"}
+		m.setting("theme", locales.SettingsTheme, "", func() {
+			m.segmented("theme", func() int { return max(0, slices.Index(themes, m.settingsRead().Theme)) }, func(i int) {
 				m.set("theme", themes[i])
-			}
+			}, locales.SettingsFollowSystem, locales.SettingsLight, locales.SettingsDark)
 		})
-		m.setting(c, "oled", locales.SettingsOled(), locales.SettingsOledDesc(), func() {
-			v := st.OLED
-			if ui.Switch(c.Key("sw"), &v).Disabled(st.Theme == "light").Changed() {
-				m.set("oled", v)
-			}
+		m.setting("oled", locales.SettingsOled, locales.SettingsOledDesc, func() {
+			sw := ui.NewSignal(ui.Untrack(func() bool { return m.settingsRead().OLED }))
+			ui.Watch(func() bool { return m.settingsRead().OLED }, setVal(sw))
+			ui.Switch(sw, "").Key("sw").Label(locales.SettingsOled).Disabled(func() bool { return m.settingsRead().Theme == "light" }).OnChange(func() {
+				m.set("oled", sw.Peek())
+			})
 		})
-		m.setting(c, "accent", locales.SettingsAccent(), "", func() {
-			ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
+		m.setting("accent", locales.SettingsAccent, "", func() {
+			ui.Row().Style(style.Gap(7), style.Align(style.Center)).Children(func() {
 				for _, ac := range accents {
-					col := p.Accent
-					if v, ok := parseHex(ac.value); ok {
-						col = v
-					} else {
-						col = mainPalette(p.Dark, false, "", "").Accent
+					ac := ac
+					onFn := func() bool { return strings.EqualFold(m.settingsRead().Accent, ac.value) }
+					colFn := func() style.Color {
+						if v, ok := parseHex(ac.value); ok {
+							return v
+						}
+						return mainPalette(m.palette().Dark, false, "", "").Accent
 					}
-					on := strings.EqualFold(st.Accent, ac.value)
-					sw := ui.ButtonBase(c.Key(ac.name)).Size(22, 22).Radius(11).Background(col).Tooltip(m.T(ac.name)).Label(m.T(ac.name))
+					sw := ui.ButtonBase().Key(ac.name).Style(
+						style.Width(22), style.Height(22), style.Radius(11), style.Background(colFn),
+						style.When(onFn, style.BorderWidth(2), style.BorderColor(style.Palette.Text)),
+						style.When(func() bool { return !onFn() }, style.Hover(style.Scale(1.1))),
+					).Tooltip(func() string { return m.T(ac.name) }).Label(func() string { return m.T(ac.name) })
 					pressable(sw)
-					if on {
-						sw.Border(2, p.Text)
-					} else if sw.Hovered() {
-						sw.Scale(1.1, 1.1)
-					}
-					if sw.Clicked() {
+					sw.OnClick(func() {
 						m.set("accent", ac.value)
-					}
+					})
 				}
-				cur, _ := parseHex(cmp.Or(st.Accent, "#0b88bb"))
-				pick := cur
-				if ui.ColorWell(c.Key("custom"), &pick).Tooltip(locales.AccentCustom()).Changed() {
-					m.set("accent", fmt.Sprintf("#%02x%02x%02x", pick.R, pick.G, pick.B))
+				pickColorFn := func() style.Color {
+					cur, _ := parseHex(cmp.Or(m.settingsRead().Accent, "#0b88bb"))
+					return cur
+				}
+				pick := ui.NewSignal(ui.Untrack(pickColorFn))
+				ui.Watch(pickColorFn, setVal(pick))
+				ui.ColorWell(pick).Key("custom").Tooltip(locales.AccentCustom).OnChange(func() {
+					c := pick.Peek()
+					m.set("accent", fmt.Sprintf("#%02x%02x%02x", c.R, c.G, c.B))
+				})
+			})
+		})
+		startLabelsFn := func() []string {
+			names := make([]string, 0, len(pages))
+			for _, pg := range pages {
+				names = append(names, m.T("nav."+pg))
+			}
+			return names
+		}
+		selRow(m, "start", locales.SettingsStartPage, "", func() string { return m.settingsRead().StartPage }, pages, startLabelsFn, "startPage", 150)
+		m.setting("layout", locales.SettingsLayout, locales.SettingsLayoutDesc, func() {
+			m.button("edit", locales.CommonEdit, nil, "").OnClick(func() {
+				s.openDlg("layout")
+			})
+		})
+		m.setting("font", locales.SettingsFont, locales.SettingsAppearanceDesc, func() {
+			focused := false
+			ui.Current().Post(func() {
+				s.font = m.settingsRead().FontFamily
+				s.fontSig.Set(s.font)
+			})
+			ui.Watch(func() string { return m.settingsRead().FontFamily }, func(f, _ string) {
+				if !focused {
+					s.font = f
+					s.fontSig.Set(f)
+				}
+			})
+			commit := func() {
+				f := s.fontSig.Peek()
+				if f != m.settingsRead().FontFamily {
+					s.font = f
+					m.set("fontFamily", f)
+				}
+			}
+			in := ui.TextInput(s.fontSig).Placeholder("Inter, system-ui").OnSubmit(commit)
+			in.Key("font").Style(style.Width(220))
+			in.OnFocus(func(f bool) {
+				focused = f
+				if !f {
+					commit()
 				}
 			})
 		})
-		names = nil
-		for _, pg := range pages {
-			names = append(names, m.T("nav."+pg))
-		}
-		selRow(m, c, "start", locales.SettingsStartPage(), "", st.StartPage, pages, names, "startPage", 150)
-		m.setting(c, "layout", locales.SettingsLayout(), locales.SettingsLayoutDesc(), func() {
-			if m.button(c, "edit", locales.CommonEdit(), nil, "").Clicked() {
-				s.dialog = "layout"
-			}
-		})
-		m.setting(c, "font", locales.SettingsFont(), locales.SettingsAppearanceDesc(), func() {
-			if s.dialog != "font" {
-				s.font = st.FontFamily
-			}
-			in := ui.TextInput(c.Key("font"), &s.font).Placeholder("Inter, system-ui").Width(220)
-			if in.Focused() {
-				s.dialog = "font"
-			} else if s.dialog == "font" {
-				s.dialog = ""
-				if s.font != st.FontFamily {
-					m.set("fontFamily", s.font)
-				}
-			}
-		})
 	})
-	m.section(c, "startup", locales.SettingsStartup(), func() {
-		if !s.autoKnow {
-			s.autoKnow, s.autoOpen = true, mygo.App.OpenAtLogin()
-		}
-		m.setting(c, "autolaunch", locales.SettingsAutoLaunch(), locales.SettingsAutoLaunchDesc(), func() {
-			v := s.autoOpen
-			if ui.Switch(c.Key("sw"), &v).Changed() {
+	m.section("startup", locales.SettingsStartup, func() {
+		ui.Current().Post(func() {
+			if !s.autoKnow {
+				s.autoKnow, s.autoOpen = true, appOpenAtLogin()
+				s.autoOpenSig.Set(s.autoOpen)
+			}
+		})
+		m.setting("autolaunch", locales.SettingsAutoLaunch, locales.SettingsAutoLaunchDesc, func() {
+			ui.Switch(s.autoOpenSig, "").Key("sw").Label(locales.SettingsAutoLaunch).OnChange(func() {
+				v := s.autoOpenSig.Peek()
 				s.autoOpen = v
 				m.run(locales.SettingsSaveFailed(), func() error { return mygo.App.SetOpenAtLogin(v) }, func(err error) {
 					if err != nil {
-						s.autoOpen = mygo.App.OpenAtLogin()
+						s.autoOpen = appOpenAtLogin()
+						s.autoOpenSig.Set(s.autoOpen)
 					}
 				})
-			}
+			})
 		})
-		m.swRow(c, "silent", locales.SettingsSilentStart(), locales.SettingsSilentStartDesc(), st.SilentStart, "silentStart")
-		m.swRow(c, "notify", locales.SettingsNotifications(), locales.SettingsNotificationsDesc(), st.Notifications, "notifications")
+		m.swRow("silent", locales.SettingsSilentStart, locales.SettingsSilentStartDesc, func() bool { return m.settingsRead().SilentStart }, "silentStart")
+		m.swRow("notify", locales.SettingsNotifications, locales.SettingsNotificationsDesc, func() bool { return m.settingsRead().Notifications }, "notifications")
 	})
-	m.section(c, "subs", locales.SubsTitle(), func() {
-		m.swRow(c, "quota", locales.SubsQuotaAlert(), locales.SubsQuotaAlertDesc(), st.Subscriptions.QuotaAlert, "subscriptions.quotaAlert")
-		m.collapseRows(c, "quota-more", st.Subscriptions.QuotaAlert, func() {
-			selRow(m, c, "pct", locales.SubsQuotaPercent(), "", st.Subscriptions.QuotaPercent, []int{5, 10, 20, 30}, []string{"5%", "10%", "20%", "30%"}, "subscriptions.quotaPercent", 110)
+	m.section("subs", locales.SubsTitle, func() {
+		m.swRow("quota", locales.SubsQuotaAlert, locales.SubsQuotaAlertDesc, func() bool { return m.settingsRead().Subscriptions.QuotaAlert }, "subscriptions.quotaAlert")
+		m.collapseRows("quota-more", func() bool { return m.settingsRead().Subscriptions.QuotaAlert }, func() {
+			selRow(m, "pct", locales.SubsQuotaPercent, "", func() int { return m.settingsRead().Subscriptions.QuotaPercent }, []int{5, 10, 20, 30}, []string{"5%", "10%", "20%", "30%"}, "subscriptions.quotaPercent", 110)
 			days := []int{1, 3, 7, 14}
-			var labels []string
-			for _, d := range days {
-				labels = append(labels, locales.SubsDays(fmt.Sprint(d)))
+			dayLabelsFn := func() []string {
+				var labels []string
+				for _, d := range days {
+					labels = append(labels, locales.SubsDays(fmt.Sprint(d)))
+				}
+				return labels
 			}
-			selRow(m, c, "expire", locales.SubsExpireDays(), "", st.Subscriptions.ExpireDays, days, labels, "subscriptions.expireDays", 110)
+			selRow(m, "expire", locales.SubsExpireDays, "", func() int { return m.settingsRead().Subscriptions.ExpireDays }, days, dayLabelsFn, "subscriptions.expireDays", 110)
 		})
-		m.swRow(c, "rollback", locales.SubsRollback(), locales.SubsRollbackDesc(), st.Subscriptions.Rollback, "subscriptions.rollback")
+		m.swRow("rollback", locales.SubsRollback, locales.SubsRollbackDesc, func() bool { return m.settingsRead().Subscriptions.Rollback }, "subscriptions.rollback")
 	})
-	m.section(c, "tray", locales.SettingsTray(), func() {
-		selRow(m, c, "click", locales.SettingsTrayClick(), "", st.TrayClick, []string{"menu", "panel", "window", "none"},
-			[]string{locales.SettingsTrayMenu(), locales.SettingsTrayPanel(), locales.SettingsTrayWindow(), locales.CommonNone()}, "trayClick", 170)
-		selRow(m, c, "groups", locales.SettingsTrayGroups(), "", st.Tray.Groups, []string{"submenu", "inline", "off"},
-			[]string{locales.SettingsTraySubmenu(), locales.SettingsTrayInline(), locales.SettingsTrayOff()}, "tray.groups", 170)
-		m.swRow(c, "modes", locales.SettingsTrayModes(), locales.SettingsTrayModesDesc(), st.Tray.InlineModes, "tray.inlineModes")
+	m.section("tray", locales.SettingsTray, func() {
+		selRow(m, "click", locales.SettingsTrayClick, "", func() string { return m.settingsRead().TrayClick }, []string{"menu", "panel", "window", "none"},
+			func() []string {
+				return []string{locales.SettingsTrayMenu(), locales.SettingsTrayPanel(), locales.SettingsTrayWindow(), locales.CommonNone()}
+			}, "trayClick", 170)
+		selRow(m, "groups", locales.SettingsTrayGroups, "", func() string { return m.settingsRead().Tray.Groups }, []string{"submenu", "inline", "off"},
+			func() []string {
+				return []string{locales.SettingsTraySubmenu(), locales.SettingsTrayInline(), locales.SettingsTrayOff()}
+			}, "tray.groups", 170)
+		m.swRow("modes", locales.SettingsTrayModes, locales.SettingsTrayModesDesc, func() bool { return m.settingsRead().Tray.InlineModes }, "tray.inlineModes")
 		if m.info.OS == "darwin" {
-			m.swRow(c, "speed", locales.SettingsTraySpeed(), locales.SettingsTraySpeedDesc(), st.Tray.ShowSpeed, "tray.showSpeed")
+			m.swRow("speed", locales.SettingsTraySpeed, locales.SettingsTraySpeedDesc, func() bool { return m.settingsRead().Tray.ShowSpeed }, "tray.showSpeed")
 		}
 	})
-	m.section(c, "shortcuts", locales.SettingsShortcuts(), func() {
-		m.setting(c, "hotkeys", locales.SettingsHotkeysEnabled(), locales.SettingsHotkeysDesc(), func() {
-			if m.button(c, "edit", locales.CommonEdit(), nil, "").Clicked() {
-				s.dialog, s.bindings, s.recording = "hotkeys", map[string]string{}, ""
-				for k, v := range st.Hotkeys.Bindings {
+	m.section("shortcuts", locales.SettingsShortcuts, func() {
+		m.setting("hotkeys", locales.SettingsHotkeysEnabled, locales.SettingsHotkeysDesc, func() {
+			m.button("edit", locales.CommonEdit, nil, "").OnClick(func() {
+				s.bindings, s.recording = map[string]string{}, ""
+				for k, v := range m.settingsRead().Hotkeys.Bindings {
 					s.bindings[k] = v
 				}
-			}
-			v := st.Hotkeys.Enabled
-			if ui.Switch(c.Key("sw"), &v).Changed() {
-				m.set("hotkeys.enabled", v)
-			}
+				s.recordingSig.Set("")
+				s.bindingsVer.Update(incU64)
+				s.openDlg("hotkeys")
+			})
+			sw := ui.NewSignal(ui.Untrack(func() bool { return m.settingsRead().Hotkeys.Enabled }))
+			ui.Watch(func() bool { return m.settingsRead().Hotkeys.Enabled }, setVal(sw))
+			ui.Switch(sw, "").Key("sw").Label(locales.SettingsHotkeysEnabled).OnChange(func() {
+				m.set("hotkeys.enabled", sw.Peek())
+			})
 		})
-		m.setting(c, "env", locales.SettingsCopyEnv(), locales.SettingsCopyEnvDesc(), func() {
-			m.selectOf(c, st.CopyEnvType, []string{"posix", "fish", "powershell", "cmd", "nushell"}, []string{"bash / zsh", "fish", "PowerShell", "cmd", "Nushell"}, 140, func(v string) { m.set("copyEnvType", v) })
-			if m.button(c, "copy", locales.CommonCopy(), nil, "").Clicked() {
+		m.setting("env", locales.SettingsCopyEnv, locales.SettingsCopyEnvDesc, func() {
+			m.selectOf(func() string { return m.settingsRead().CopyEnvType }, []string{"posix", "fish", "powershell", "cmd", "nushell"}, []string{"bash / zsh", "fish", "PowerShell", "cmd", "Nushell"}, 140, func(v string) { m.set("copyEnvType", v) })
+			m.button("copy", locales.CommonCopy, nil, "").OnClick(func() {
 				cmd := (AppService{a}).CopyEnv()
-				m.notices = append(m.notices, Notice{Level: "success", Message: locales.CommonCopied(), Detail: cmd})
-			}
+				m.notice(Notice{Level: "success", Message: locales.CommonCopied(), Detail: cmd})
+			})
 		})
 	})
-	m.layoutDialog(c)
-	m.hotkeysDialog(c)
+	m.layoutDialog()
+	m.hotkeysDialog()
 }
 
-func (m *mainUI) layoutDialog(c *ui.Context) {
-	s, st := &m.settings, m.st
-	open := s.dialog == "layout"
-	m.modal(c, "layout", &open, func() {
-		ui.Column(c).Width(520).MaxHeight(620).Gap(12).Children(func() {
-			ui.Text(c, locales.SettingsLayout()).FontSize(15).FontWeight(650)
-			gutter(ui.Scroll(c).Grow(1).Gap(12), 14).Children(func() {
-				m.rows(c, "rows", func() {
-					m.swRow(c, "graph", locales.SettingsTrafficGraph(), locales.SettingsTrafficGraphDesc(), st.UI.TrafficGraph, "ui.trafficGraph")
-					m.swRow(c, "mem", locales.SettingsMemoryUsage(), locales.SettingsMemoryUsageDesc(), st.UI.MemoryUsage, "ui.memoryUsage")
-					m.swRow(c, "icons", locales.SettingsGroupIcons(), locales.SettingsGroupIconsDesc(), st.UI.GroupIcons, "ui.groupIcons")
-					m.swRow(c, "nav", locales.SettingsCollapseNav(), "", st.UI.CollapseNav, "ui.collapseNav")
+func (m *mainUI) layoutDialog() {
+	s := m.settings.ensure()
+	open := ui.NewSignal(ui.Untrack(func() bool { return s.dialogSig.Get() == "layout" }))
+	ui.Watch(func() bool { return s.dialogSig.Get() == "layout" }, setVal(open))
+	m.modal("layout", open, func() {
+		ui.Watch(open.Get, func(on, _ bool) {
+			if !on && s.dialogSig.Peek() == "layout" {
+				s.closeDlg("layout")
+			}
+		})
+		ui.Column().Style(style.Width(520), style.MaxHeight(620), style.Gap(12)).Children(func() {
+			ui.Text(locales.SettingsLayout).Style(style.FontSize(15), style.FontWeight(650))
+			gutter(ui.ScrollView().Style(style.Grow(1), style.Gap(12)), 14).Children(func() {
+				m.rows("rows", func() {
+					m.swRow("graph", locales.SettingsTrafficGraph, locales.SettingsTrafficGraphDesc, func() bool { return m.settingsRead().UI.TrafficGraph }, "ui.trafficGraph")
+					m.swRow("mem", locales.SettingsMemoryUsage, locales.SettingsMemoryUsageDesc, func() bool { return m.settingsRead().UI.MemoryUsage }, "ui.memoryUsage")
+					m.swRow("icons", locales.SettingsGroupIcons, locales.SettingsGroupIconsDesc, func() bool { return m.settingsRead().UI.GroupIcons }, "ui.groupIcons")
+					m.swRow("nav", locales.SettingsCollapseNav, "", func() bool { return m.settingsRead().UI.CollapseNav }, "ui.collapseNav")
 					cols := []int{0, 1, 2, 3, 4, 5, 6}
-					labels := []string{locales.SettingsAuto(), "1", "2", "3", "4", "5", "6"}
-					selRow(m, c, "cols", locales.SettingsProxyColumns(), locales.SettingsProxyColumnsHint(), st.UI.ProxyColumns, cols, labels, "ui.proxyColumns", 110)
-					m.swRow(c, "pause", locales.SettingsPauseOnBlur(), locales.SettingsPauseOnBlurDesc(), st.UI.PauseOnBlur, "ui.pauseOnBlur")
+					selRow(m, "cols", locales.SettingsProxyColumns, locales.SettingsProxyColumnsHint, func() int { return m.settingsRead().UI.ProxyColumns }, cols, func() []string {
+						return []string{locales.SettingsAuto(), "1", "2", "3", "4", "5", "6"}
+					}, "ui.proxyColumns", 110)
+					m.swRow("pause", locales.SettingsPauseOnBlur, locales.SettingsPauseOnBlurDesc, func() bool { return m.settingsRead().UI.PauseOnBlur }, "ui.pauseOnBlur")
 				})
-				ui.Text(c, locales.SettingsNavItems()).FontSize(12).FontWeight(600).TextColor(m.pal.TextMuted)
+				ui.Text(locales.SettingsNavItems).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(style.Palette.TextMuted))
 				// The navigation shows places; the setting keeps the pages
 				// they hold, by the names they always had.
-				nav := m.navPages()
-				ui.Row(c).Wrap().Gap(6).Children(func() {
+				ui.Row().Style(style.Wrap(true), style.Gap(6)).Children(func() {
 					for _, pl := range places {
-						on := slices.ContainsFunc(placePages(pl), func(pg string) bool { return slices.Contains(nav, pg) })
-						chip := m.chip(c, pl, m.T("nav."+pl), on).Disabled(pl == "settings")
-						if chip.Clicked() {
+						pl := pl
+						onFn := func() bool {
+							nav := m.navPages()
+							return slices.ContainsFunc(placePages(pl), func(pg string) bool { return slices.Contains(nav, pg) })
+						}
+						chip := m.chip(pl, func() string { return m.T("nav." + pl) }, onFn).Disabled(pl == "settings")
+						chip.OnClick(func() {
+							nav := ui.Untrack(m.navPages)
+							on := slices.ContainsFunc(placePages(pl), func(pg string) bool { return slices.Contains(nav, pg) })
 							var next []string
 							for _, x := range pages {
 								mine, _ := placeOf(x)
@@ -467,20 +733,17 @@ func (m *mainUI) layoutDialog(c *ui.Context) {
 								}
 							}
 							m.set("ui.nav", next)
-						}
+						})
 					}
 				})
 			})
-			ui.Row(c).Justify(ui.End).Children(func() {
-				if m.button(c, "done", locales.CommonDone(), nil, "primary").Clicked() {
-					s.dialog = ""
-				}
+			ui.Row().Style(style.Justify(style.End)).Children(func() {
+				m.button("done", locales.CommonDone, nil, "primary").OnClick(func() {
+					s.closeDlg("layout")
+				})
 			})
 		})
 	})
-	if !open && s.dialog == "layout" {
-		s.dialog = ""
-	}
 }
 
 var hotkeyActions = []string{"toggle-window", "quick-panel", "toggle-system-proxy", "toggle-tun", "mode-rule", "mode-global", "mode-direct", "lightweight", "reactivate-profile"}
@@ -502,78 +765,102 @@ func keyName(k ui.Key) string {
 	return names[k]
 }
 
-func (m *mainUI) hotkeysDialog(c *ui.Context) {
-	s, p := &m.settings, m.pal
-	open := s.dialog == "hotkeys"
-	m.modal(c, "hotkeys", &open, func() {
-		ui.Column(c).Width(480).Gap(12).Children(func() {
-			ui.Text(c, locales.SettingsHotkeys()).FontSize(15).FontWeight(650)
-			ui.Text(c, locales.SettingsHotkeysHint()).FontSize(12.5).TextColor(p.TextMuted).Wrap()
-			m.rows(c, "rows", func() {
+func (m *mainUI) hotkeysDialog() {
+	s := m.settings.ensure()
+	open := ui.NewSignal(ui.Untrack(func() bool { return s.dialogSig.Get() == "hotkeys" }))
+	ui.Watch(func() bool { return s.dialogSig.Get() == "hotkeys" }, setVal(open))
+	m.modal("hotkeys", open, func() {
+		ui.Watch(open.Get, func(on, _ bool) {
+			if !on && s.dialogSig.Peek() == "hotkeys" {
+				s.closeDlg("hotkeys")
+			}
+		})
+		ui.Column().Style(style.Width(480), style.Gap(12)).Children(func() {
+			ui.Text(locales.SettingsHotkeys).Style(style.FontSize(15), style.FontWeight(650))
+			ui.Text(locales.SettingsHotkeysHint).Style(style.FontSize(12.5), style.TextColor(style.Palette.TextMuted))
+			m.rows("rows", func() {
 				for _, act := range hotkeyActions {
-					m.setting(c, act, m.T("hotkey."+act), "", func() {
-						rec := s.recording == act
-						label := cmp.Or(s.bindings[act], locales.SettingsNotSet())
-						if rec {
-							label = locales.SettingsPressKeys()
+					act := act
+					m.setting(act, func() string { return m.T("hotkey." + act) }, "", func() {
+						recFn := func() bool { return s.recordingSig.Get() == act }
+						labelFn := func() string {
+							_ = s.bindingsVer.Get()
+							if recFn() {
+								return locales.SettingsPressKeys()
+							}
+							return cmp.Or(s.bindings[act], locales.SettingsNotSet())
 						}
-						b := ui.ButtonBase(c.Key("rec")).Height(28).MinWidth(140).Padding(0, 10).Radius(14).Border(1, p.Border).AlignItems(ui.Center).Justify(ui.Center).Focusable()
+						b := ui.ButtonBase().Key("rec").Style(
+							style.Height(28), style.MinWidth(140), style.Padding(0, 10), style.Radius(14),
+							style.BorderWidth(1), style.BorderColor(func() style.Color {
+								if recFn() {
+									return m.palette().Accent
+								}
+								return m.palette().Border
+							}),
+							style.Background(func() style.Color {
+								if recFn() {
+									return m.cAccentSoft()
+								}
+								return style.Color{}
+							}),
+							style.Align(style.Center), style.Justify(style.Center),
+						).Focusable()
 						pressable(b)
-						if rec {
-							b.Background(p.AccentSoft).Border(1, p.Accent).AutoFocus()
-						}
-						b.Children(func() { ui.Text(c, label).FontSize(12).Font("ui-monospace") })
-						if b.Clicked() {
+						b.Children(func() { ui.Text(labelFn).Style(style.FontSize(12), style.Font("ui-monospace")) })
+						b.OnClick(func() {
 							s.recording = act
-						}
-						if rec {
-							b.HandleInput(func(ev ui.InputEvent) bool {
-								if ev.Kind != ui.InputKeyDown {
-									return false
-								}
-								switch ev.Key {
-								case ui.KeyEscape:
-									s.recording = ""
-									return true
-								case ui.KeyBackspace, ui.KeyDelete:
-									s.bindings[act], s.recording = "", ""
-									return true
-								}
-								var mods []string
-								if ev.Mods&(ui.Super|ui.Ctrl) != 0 {
-									mods = append(mods, "CmdOrCtrl")
-								}
-								if ev.Mods&ui.Alt != 0 {
-									mods = append(mods, "Alt")
-								}
-								if ev.Mods&ui.Shift != 0 {
-									mods = append(mods, "Shift")
-								}
-								name := keyName(ev.Key)
-								if len(mods) == 0 || name == "" {
-									return true
-								}
-								s.bindings[act], s.recording = strings.Join(append(mods, name), "+"), ""
+							s.recordingSig.Set(act)
+							b.Focus()
+						})
+						b.OnKey(func(ev ui.KeyEvent) bool {
+							if s.recordingSig.Peek() != act {
+								return false
+							}
+							switch ev.Key {
+							case ui.KeyEscape:
+								s.recording = ""
+								s.recordingSig.Set("")
 								return true
-							})
-						}
+							case ui.KeyBackspace, ui.KeyDelete:
+								s.bindings[act], s.recording = "", ""
+								s.recordingSig.Set("")
+								s.bindingsVer.Update(incU64)
+								return true
+							}
+							var mods []string
+							if ev.Mods&(ui.Super|ui.Ctrl) != 0 {
+								mods = append(mods, "CmdOrCtrl")
+							}
+							if ev.Mods&ui.Alt != 0 {
+								mods = append(mods, "Alt")
+							}
+							if ev.Mods&ui.Shift != 0 {
+								mods = append(mods, "Shift")
+							}
+							name := keyName(ev.Key)
+							if len(mods) == 0 || name == "" {
+								return true
+							}
+							s.bindings[act], s.recording = strings.Join(append(mods, name), "+"), ""
+							s.recordingSig.Set("")
+							s.bindingsVer.Update(incU64)
+							return true
+						})
 					})
 				}
 			})
-			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-				if m.button(c, "cancel", locales.CommonCancel(), nil, "").Clicked() {
-					s.dialog = ""
-				}
-				if m.button(c, "save", locales.CommonSave(), nil, "primary").Clicked() {
+			ui.Row().Style(style.Gap(8), style.Justify(style.End)).Children(func() {
+				m.button("cancel", locales.CommonCancel, nil, "").OnClick(func() {
+					s.closeDlg("hotkeys")
+				})
+				m.button("save", locales.CommonSave, nil, "primary").OnClick(func() {
 					m.set("hotkeys.bindings", s.bindings)
-					s.dialog = ""
-				}
+					s.closeDlg("hotkeys")
+				})
 			})
 		})
 	})
-	if !open && s.dialog == "hotkeys" {
-		s.dialog = ""
-	}
 }
 
 // ---- Network ----
@@ -588,16 +875,25 @@ func splitList(v string) []string {
 	return out
 }
 
-func (m *mainUI) networkTab(c *ui.Context) {
-	s, p, a, st, state := &m.settings, m.pal, m.a, m.st, m.state
-	if state.SystemProxyError != "" {
-		m.banner(c, "danger", state.SystemProxyError, nil)
-	}
-	m.section(c, "proxy", locales.SettingsProxy(), func() {
-		m.setting(c, "sys", locales.SettingsSystemProxy(), locales.SettingsSystemProxyDesc(), func() {
-			if m.button(c, "conf", locales.CommonConfigure(), nil, "").Clicked() {
-				s.dialog, s.sp, s.spNow = "sysproxy", st.SystemProxy, nil
-				s.guard, s.spBypass = strconv.Itoa(st.SystemProxy.GuardInterval), st.SystemProxy.Bypass
+func (m *mainUI) networkTab() {
+	s, a := m.settings.ensure(), m.a
+	ui.Show(func() bool { return m.stateRead().SystemProxyError != "" }, func() {
+		m.banner("danger", func() string { return m.stateRead().SystemProxyError }, nil)
+	})
+	m.section("proxy", locales.SettingsProxy, func() {
+		m.setting("sys", locales.SettingsSystemProxy, locales.SettingsSystemProxyDesc, func() {
+			m.button("conf", locales.CommonConfigure, nil, "").OnClick(func() {
+				curSp := m.settingsRead().SystemProxy
+				s.sp, s.spNow = curSp, nil
+				s.guard, s.spBypass = strconv.Itoa(curSp.GuardInterval), curSp.Bypass
+				s.spHostSig.Set(curSp.Host)
+				s.spGuardSig.Set(curSp.Guard)
+				s.spPACSig.Set(curSp.PAC)
+				s.spUseDefBypassSig.Set(curSp.UseDefaultBypass)
+				s.spNowSig.Set(nil)
+				s.guardSig.Set(s.guard)
+				s.spBypassSig.Set(s.spBypass)
+				s.openDlg("sysproxy")
 				win := m.window()
 				go func() {
 					cur, err := (SettingsService{a}).SystemProxy()
@@ -610,303 +906,442 @@ func (m *mainUI) networkTab(c *ui.Context) {
 					case cur.Enabled:
 						text = fmt.Sprintf("%s · %s:%d", locales.CommonOn(), cur.Host, cur.Port)
 					}
-					win.Update(func() { s.spNow = &text })
+					win.Update(func() {
+						s.spNow = &text
+						s.spNowSig.Set(s.spNow)
+					})
 				}()
-			}
-			v := st.SystemProxy.Enabled
-			if s.busy == "sys" {
-				ui.Spinner(c)
-			} else if ui.Switch(c.Key("sw"), &v).Changed() {
-				s.busy = "sys"
-				m.run(locales.SettingsSaveFailed(), func() error {
-					_, err := (SettingsService{a}).Patch(context.Background(), patchPath("systemProxy.enabled", v))
-					return err
-				}, func(error) { s.busy = "" })
-			}
+			})
+			ui.Show(func() bool { return s.busySig.Get() == "sys" }, func() {
+				ui.Spinner()
+			}, func() {
+				sw := ui.NewSignal(ui.Untrack(func() bool { return m.settingsRead().SystemProxy.Enabled }))
+				ui.Watch(func() bool { return m.settingsRead().SystemProxy.Enabled }, setVal(sw))
+				ui.Switch(sw, "").Key("sw").Label(locales.SettingsSystemProxy).OnChange(func() {
+					v := sw.Peek()
+					s.setBusy("sys")
+					m.run(locales.SettingsSaveFailed(), func() error {
+						_, err := (SettingsService{a}).Patch(context.Background(), patchPath("systemProxy.enabled", v))
+						return err
+					}, func(error) { s.setBusy("") })
+				})
+			})
 		})
-		desc := locales.SettingsTunNeedsService()
-		switch {
-		case state.TunAvailable:
-			desc = locales.SettingsTunDesc()
-		case state.Service.Updating:
-			desc = locales.ServiceUpdating()
-		case state.Service.Outdated:
-			desc = locales.HomeTunServiceOutdated()
-		}
-		m.setting(c, "tun", locales.SettingsTun(), desc, func() {
-			if m.button(c, "conf", locales.CommonConfigure(), nil, "").Clicked() {
-				s.dialog, s.tun = "tun", st.Tun
-				s.hijack, s.exclude, s.mtu = strings.Join(st.Tun.DNSHijack, ", "), strings.Join(st.Tun.RouteExcludeAddress, "\n"), strconv.Itoa(st.Tun.MTU)
+		tunDescFn := func() string {
+			state := m.stateRead()
+			switch {
+			case state.TunAvailable:
+				return locales.SettingsTunDesc()
+			case state.Service.Updating:
+				return locales.ServiceUpdating()
+			case state.Service.Outdated:
+				return locales.HomeTunServiceOutdated()
 			}
-			v := st.Tun.Enabled && state.TunAvailable
-			if s.busy == "tun" || (state.Service.Updating && !state.TunAvailable) {
-				ui.Spinner(c)
-			} else if ui.Switch(c.Key("sw"), &v).Changed() {
-				if v && !state.TunAvailable {
-					go a.installServiceForTun()
-				} else {
-					s.busy = "tun"
+			return locales.SettingsTunNeedsService()
+		}
+		m.setting("tun", locales.SettingsTun, tunDescFn, func() {
+			m.button("conf", locales.CommonConfigure, nil, "").OnClick(func() {
+				tun := m.settingsRead().Tun
+				s.tun = tun
+				s.hijack = strings.Join(tun.DNSHijack, ", ")
+				s.exclude = strings.Join(tun.RouteExcludeAddress, "\n")
+				s.mtu = strconv.Itoa(tun.MTU)
+				s.tunStackSig.Set(tun.Stack)
+				s.tunDevSig.Set(tun.Device)
+				s.tunAutoRouteSig.Set(tun.AutoRoute)
+				s.tunStrictRouteSig.Set(tun.StrictRoute)
+				s.tunAutoDetectSig.Set(tun.AutoDetectInterface)
+				s.tunAutoRedirectSig.Set(tun.AutoRedirect)
+				s.hijackSig.Set(s.hijack)
+				s.excludeSig.Set(s.exclude)
+				s.mtuSig.Set(s.mtu)
+				s.openDlg("tun")
+			})
+			ui.Show(func() bool {
+				state := m.stateRead()
+				return s.busySig.Get() == "tun" || (state.Service.Updating && !state.TunAvailable)
+			}, func() {
+				ui.Spinner()
+			}, func() {
+				tunOnFn := func() bool {
+					return m.settingsRead().Tun.Enabled && m.stateRead().TunAvailable
+				}
+				sw := ui.NewSignal(ui.Untrack(tunOnFn))
+				ui.Watch(tunOnFn, setVal(sw))
+				ui.Switch(sw, "").Key("sw").Label(locales.SettingsTun).OnChange(func() {
+					v := sw.Peek()
+					if v && !m.stateRead().TunAvailable {
+						go a.installServiceForTun()
+						return
+					}
+					s.setBusy("tun")
 					m.run(locales.SettingsSaveFailed(), func() error {
 						_, err := (SettingsService{a}).Patch(context.Background(), patchPath("tun.enabled", v))
 						return err
-					}, func(error) { s.busy = "" })
-				}
-			}
+					}, func(error) { s.setBusy("") })
+				})
+			})
 		})
-		m.swRow(c, "lan", locales.SettingsAllowLan(), locales.SettingsAllowLanDesc(), st.Clash.AllowLAN, "clash.allowLan")
-		m.collapseRows(c, "lanauth", st.Clash.AllowLAN, func() {
-			m.setting(c, "lanauth", locales.SettingsLanAuth(), locales.SettingsLanAuthDesc(), func() {
-				if m.button(c, "conf", locales.CommonConfigure(), nil, "").Clicked() {
-					s.dialog, s.lan, s.lanEnable, s.lanShown = "lanauth", st.Clash.LANAuth, false, false
-				}
-				v := st.Clash.LANAuth.Enabled
-				if ui.Switch(c.Key("sw"), &v).Changed() {
+		m.swRow("lan", locales.SettingsAllowLan, locales.SettingsAllowLanDesc, func() bool { return m.settingsRead().Clash.AllowLAN }, "clash.allowLan")
+		m.collapseRows("lanauth", func() bool { return m.settingsRead().Clash.AllowLAN }, func() {
+			openLanDlg := func(enable bool) {
+				lan := m.settingsRead().Clash.LANAuth
+				s.lan, s.lanEnable, s.lanShown = lan, enable, false
+				s.lanUserSig.Set(lan.Username)
+				s.lanPassSig.Set(lan.Password)
+				s.lanShownSig.Set(false)
+				s.openDlg("lanauth")
+			}
+			m.setting("lanauth", locales.SettingsLanAuth, locales.SettingsLanAuthDesc, func() {
+				m.button("conf", locales.CommonConfigure, nil, "").OnClick(func() {
+					openLanDlg(false)
+				})
+				sw := ui.NewSignal(ui.Untrack(func() bool { return m.settingsRead().Clash.LANAuth.Enabled }))
+				ui.Watch(func() bool { return m.settingsRead().Clash.LANAuth.Enabled }, setVal(sw))
+				ui.Switch(sw, "").Key("sw").Label(locales.SettingsLanAuth).OnChange(func() {
+					v := sw.Peek()
+					cur := m.settingsRead().Clash.LANAuth
 					// Without a login there is nothing to ask for yet.
-					if v && (st.Clash.LANAuth.Username == "" || st.Clash.LANAuth.Password == "") {
-						s.dialog, s.lan, s.lanEnable, s.lanShown = "lanauth", st.Clash.LANAuth, true, false
-					} else {
-						m.set("clash.lanAuth.enabled", v)
+					if v && (cur.Username == "" || cur.Password == "") {
+						openLanDlg(true)
+						return
 					}
-				}
+					m.set("clash.lanAuth.enabled", v)
+				})
 			})
 		})
 	})
-	m.section(c, "wifi", locales.SettingsWifi(), func() {
-		rules := st.WiFiRules
+	m.section("wifi", locales.SettingsWifi, func() {
 		save := func(next []config.WiFiRule) { m.set("wifiRules", next) }
-		for i := range rules {
-			r := rules[i]
-			ui.Column(c.Key(i)).Padding(10, 14).Gap(8).Children(func() {
-				ui.Row(c).Gap(8).Children(func() {
-					ssid := r.SSID
-					in := ui.TextInput(c.Key("ssid"), &ssid).Placeholder(locales.SettingsWifiSSID()).Grow(1)
-					if ssid != r.SSID {
-						next := slices.Clone(rules)
-						next[i].SSID = ssid
-						if in.Submitted() || !in.Focused() {
-							save(next)
-						} else {
-							m.st.WiFiRules = next
-						}
-					} else if !in.Focused() && ssid != st.WiFiRules[i].SSID {
-						save(rules)
+		wifiCount := func() int { return len(m.settingsRead().WiFiRules) }
+		ui.DynamicOn(wifiCount, func(n int) {
+			for i := range n {
+				i := i
+				ruleFn := func() config.WiFiRule {
+					rs := m.settingsRead().WiFiRules
+					if i >= len(rs) {
+						return config.WiFiRule{}
 					}
-					if m.iconButton(c, "del", icTrash2, locales.CommonDelete()).Clicked() {
-						save(slices.Delete(slices.Clone(rules), i, i+1))
-					}
-				})
-				ui.Row(c).Gap(8).Wrap().Children(func() {
-					uids := []string{""}
-					names := []string{locales.SettingsWifiProfile()}
-					for _, pr := range m.pv.Items {
-						uids, names = append(uids, pr.UID), append(names, pr.Name)
-					}
-					m.selectOf(c, r.ProfileUID, uids, names, 170, func(v string) {
-						next := slices.Clone(rules)
-						next[i].ProfileUID, next[i].ProfileName = v, ""
-						if j := slices.Index(uids, v); j > 0 {
-							next[i].ProfileName = names[j]
-						}
-						save(next)
-					})
-					tri := func(key, label string, cur *bool, put func(*config.WiFiRule, *bool)) {
-						vals := []string{"keep", "on", "off"}
-						labels := []string{label + " · " + locales.SettingsWifiKeep(), label + " · " + locales.SettingsWifiOn(), label + " · " + locales.SettingsWifiOff()}
-						now := "keep"
-						if cur != nil {
-							now = map[bool]string{true: "on", false: "off"}[*cur]
-						}
-						ui.Box(c.Key(key)).Children(func() {
-							m.selectOf(c, now, vals, labels, 190, func(v string) {
-								next := slices.Clone(rules)
-								var b *bool
-								if v != "keep" {
-									on := v == "on"
-									b = &on
-								}
-								put(&next[i], b)
-								save(next)
-							})
+					return rs[i]
+				}
+				ui.Column().Key(i).Style(style.Padding(10, 14), style.Gap(8)).Children(func() {
+					ui.Row().Style(style.Gap(8)).Children(func() {
+						ssid := ui.NewSignal(ui.Untrack(func() string { return ruleFn().SSID }))
+						focused := false
+						ui.Watch(func() string { return ruleFn().SSID }, func(v, _ string) {
+							if !focused {
+								ssid.Set(v)
+							}
 						})
-					}
-					tri("sys", locales.SettingsWifiSys(), r.SysProxy, func(w *config.WiFiRule, b *bool) { w.SysProxy = b })
-					tri("tun", locales.SettingsWifiTun(), r.Tun, func(w *config.WiFiRule, b *bool) { w.Tun = b })
-					ui.Box(c.Key("mode")).Children(func() {
-						m.selectOf(c, r.Mode, []string{"", "rule", "global", "direct"},
-							[]string{locales.SettingsWifiMode() + " · " + locales.SettingsWifiKeep(), locales.ModeRule(), locales.ModeGlobal(), locales.ModeDirect()}, 190, func(v string) {
-								next := slices.Clone(rules)
-								next[i].Mode = v
+						commit := func() {
+							cur := m.settingsRead().WiFiRules
+							if i >= len(cur) {
+								return
+							}
+							v := ssid.Peek()
+							if v != cur[i].SSID {
+								next := slices.Clone(cur)
+								next[i].SSID = v
 								save(next)
+							}
+						}
+						in := ui.TextInput(ssid).Placeholder(locales.SettingsWifiSSID).OnSubmit(commit)
+						in.Key("ssid").Style(style.Grow(1))
+						in.OnFocus(func(f bool) {
+							focused = f
+							if !f {
+								commit()
+							}
+						})
+						m.iconButton("del", icTrash2, locales.CommonDelete).OnClick(func() {
+							cur := m.settingsRead().WiFiRules
+							if i < len(cur) {
+								save(slices.Delete(slices.Clone(cur), i, i+1))
+							}
+						})
+					})
+					ui.Row().Style(style.Gap(8), style.Wrap(true)).Children(func() {
+						type profListsData struct{ u, nm []string }
+						profLists := func() (uids, names []string) {
+							uids = []string{""}
+							names = []string{locales.SettingsWifiProfile()}
+							for _, pr := range m.pvRead().Items {
+								uids, names = append(uids, pr.UID), append(names, pr.Name)
+							}
+							return
+						}
+						m.selectOf(func() string { return ruleFn().ProfileUID }, func() []string { u, _ := profLists(); return u }, func() []string { _, nm := profLists(); return nm }, 170, func(v string) {
+							cur := m.settingsRead().WiFiRules
+							if i >= len(cur) {
+								return
+							}
+							p := ui.Untrack(func() profListsData { u, nm := profLists(); return profListsData{u, nm} })
+							uids, names := p.u, p.nm
+							next := slices.Clone(cur)
+							next[i].ProfileUID, next[i].ProfileName = v, ""
+							if j := slices.Index(uids, v); j > 0 {
+								next[i].ProfileName = names[j]
+							}
+							save(next)
+						})
+						tri := func(key string, label func() string, get func(config.WiFiRule) *bool, put func(*config.WiFiRule, *bool)) {
+							vals := []string{"keep", "on", "off"}
+							labelsFn := func() []string {
+								l := label()
+								return []string{l + " · " + locales.SettingsWifiKeep(), l + " · " + locales.SettingsWifiOn(), l + " · " + locales.SettingsWifiOff()}
+							}
+							nowFn := func() string {
+								cur := get(ruleFn())
+								if cur == nil {
+									return "keep"
+								}
+								if *cur {
+									return "on"
+								}
+								return "off"
+							}
+							ui.Box().Key(key).Children(func() {
+								m.selectOf(nowFn, vals, labelsFn, 190, func(v string) {
+									cur := m.settingsRead().WiFiRules
+									if i >= len(cur) {
+										return
+									}
+									next := slices.Clone(cur)
+									var b *bool
+									if v != "keep" {
+										on := v == "on"
+										b = &on
+									}
+									put(&next[i], b)
+									save(next)
+								})
 							})
+						}
+						tri("sys", locales.SettingsWifiSys, func(w config.WiFiRule) *bool { return w.SysProxy }, func(w *config.WiFiRule, b *bool) { w.SysProxy = b })
+						tri("tun", locales.SettingsWifiTun, func(w config.WiFiRule) *bool { return w.Tun }, func(w *config.WiFiRule, b *bool) { w.Tun = b })
+						ui.Box().Key("mode").Children(func() {
+							m.selectOf(func() string { return ruleFn().Mode }, []string{"", "rule", "global", "direct"},
+								func() []string {
+									return []string{locales.SettingsWifiMode() + " · " + locales.SettingsWifiKeep(), locales.ModeRule(), locales.ModeGlobal(), locales.ModeDirect()}
+								}, 190, func(v string) {
+									cur := m.settingsRead().WiFiRules
+									if i >= len(cur) {
+										return
+									}
+									next := slices.Clone(cur)
+									next[i].Mode = v
+									save(next)
+								})
+						})
 					})
 				})
-			})
-		}
-		m.setting(c, "add", locales.SettingsWifiDesc(), "", func() {
-			if m.button(c, "add", locales.SettingsWifiAdd(), icPlus, "ghost").Clicked() {
-				save(append(slices.Clone(rules), config.WiFiRule{}))
 			}
+		})
+		m.setting("add", locales.SettingsWifiDesc, "", func() {
+			m.button("add", locales.SettingsWifiAdd, icPlus, "ghost").OnClick(func() {
+				save(append(slices.Clone(m.settingsRead().WiFiRules), config.WiFiRule{}))
+			})
 		})
 	})
 	if m.info.OS == "windows" {
-		m.section(c, "leak", locales.SettingsLeakProtection(), func() {
-			m.swRow(c, "dns", locales.SettingsDnsLeak(), locales.SettingsDnsLeakDesc(), st.Tun.StrictRoute, "tun.strictRoute")
-			m.swRow(c, "webrtc", locales.SettingsWebrtcGuard(), locales.SettingsWebrtcGuardDesc(), st.WebRTCGuard, "webrtcGuard")
+		m.section("leak", locales.SettingsLeakProtection, func() {
+			m.swRow("dns", locales.SettingsDnsLeak, locales.SettingsDnsLeakDesc, func() bool { return m.settingsRead().Tun.StrictRoute }, "tun.strictRoute")
+			m.swRow("webrtc", locales.SettingsWebrtcGuard, locales.SettingsWebrtcGuardDesc, func() bool { return m.settingsRead().WebRTCGuard }, "webrtcGuard")
 		})
 	}
-	if svc := state.Service; svc.Supported {
-		m.section(c, "service", locales.ServiceTitle(), func() {
-			desc := locales.ServiceNotInstalled()
-			switch {
-			case svc.Updating:
-				desc = locales.ServiceUpdating()
-			case svc.Installed && svc.Error != "":
-				desc = svc.Error
-			case svc.Installed && svc.Outdated:
-				desc = locales.ServiceOutdated(cmp.Or(svc.Version, "?"))
-			case svc.Installed:
-				desc = locales.ServiceOk(svc.Version)
+	ui.Show(func() bool { return m.stateRead().Service.Supported }, func() {
+		m.section("service", locales.ServiceTitle, func() {
+			svcDescFn := func() string {
+				svc := m.stateRead().Service
+				switch {
+				case svc.Updating:
+					return locales.ServiceUpdating()
+				case svc.Installed && svc.Error != "":
+					return svc.Error
+				case svc.Installed && svc.Outdated:
+					return locales.ServiceOutdated(cmp.Or(svc.Version, "?"))
+				case svc.Installed:
+					return locales.ServiceOk(svc.Version)
+				}
+				return locales.ServiceNotInstalled()
 			}
-			m.setting(c, "status", locales.ServiceStatus(), desc, func() {
+			m.setting("status", locales.ServiceStatus, svcDescFn, func() {
 				act := func(key, ok, fail string, fn func() error) {
-					s.busy = key
+					s.setBusy(key)
 					m.run(fail, fn, func(err error) {
-						s.busy = ""
+						s.setBusy("")
 						if err == nil {
-							m.notices = append(m.notices, Notice{Level: "success", Message: ok})
+							m.notice(Notice{Level: "success", Message: ok})
 						}
 					})
 				}
-				if strings.HasPrefix(s.busy, "svc") || svc.Updating {
-					ui.Spinner(c)
-					return
-				}
-				if !svc.Installed {
-					if m.button(c, "install", locales.ServiceInstall(), icShieldCheck, "primary").Clicked() {
-						act("svc-install", locales.ServiceInstalled(), locales.ServiceInstallFailed(), func() error { return System{a}.InstallService(context.Background(), false) })
+				svcStateKey := func() string {
+					svc := m.stateRead().Service
+					if strings.HasPrefix(s.busySig.Get(), "svc") || svc.Updating {
+						return "busy"
 					}
-					return
+					if !svc.Installed {
+						return "install"
+					}
+					if svc.Outdated || svc.Behind {
+						return "update"
+					}
+					return "ok"
 				}
-				label := locales.ServiceRepair()
-				if svc.Outdated || svc.Behind {
-					label = locales.ServiceUpdate()
-				}
-				if m.button(c, "repair", label, icWrench, "").Clicked() {
-					act("svc-repair", locales.ServiceInstalled(), locales.ServiceInstallFailed(), func() error { return System{a}.InstallService(context.Background(), false) })
-				}
-				if m.button(c, "remove", locales.ServiceUninstall(), nil, "danger").Clicked() {
-					m.confirm(locales.ServiceUninstall(), locales.ServiceUninstallMsg(), locales.ServiceUninstall(), func() {
-						act("svc-remove", locales.ServiceUninstalled(), locales.ServiceUninstallFailed(), func() error { return System{a}.UninstallService(context.Background()) })
-					})
-				}
+				ui.DynamicOn(svcStateKey, func(k string) {
+					switch k {
+					case "busy":
+						ui.Spinner()
+					case "install":
+						m.button("install", locales.ServiceInstall, icShieldCheck, "primary").OnClick(func() {
+							act("svc-install", locales.ServiceInstalled(), locales.ServiceInstallFailed(), func() error { return System{a}.InstallService(context.Background(), false) })
+						})
+					default:
+						label := locales.ServiceRepair
+						if k == "update" {
+							label = locales.ServiceUpdate
+						}
+						m.button("repair", label, icWrench, "").OnClick(func() {
+							act("svc-repair", locales.ServiceInstalled(), locales.ServiceInstallFailed(), func() error { return System{a}.InstallService(context.Background(), false) })
+						})
+						m.button("remove", locales.ServiceUninstall, nil, "danger").OnClick(func() {
+							m.confirm(locales.ServiceUninstall(), locales.ServiceUninstallMsg(), locales.ServiceUninstall(), func() {
+								act("svc-remove", locales.ServiceUninstalled(), locales.ServiceUninstallFailed(), func() error { return System{a}.UninstallService(context.Background()) })
+							})
+						})
+					}
+				})
 			})
-			desc = locales.ServiceCoreInSidecar()
-			if state.Core.Mode == "service" {
-				desc = locales.ServiceCoreInService()
-			}
-			m.setting(c, "core", locales.ServiceCoreRuns(), desc, func() {
-				if state.Core.Privileged {
-					m.stateBadge(c, "priv", locales.ServicePrivileged(), "success")
-				} else {
-					m.stateBadge(c, "priv", locales.ServiceUnprivileged(), "")
+			coreDescFn := func() string {
+				if m.stateRead().Core.Mode == "service" {
+					return locales.ServiceCoreInService()
 				}
+				return locales.ServiceCoreInSidecar()
+			}
+			m.setting("core", locales.ServiceCoreRuns, coreDescFn, func() {
+				ui.Show(func() bool { return m.stateRead().Core.Privileged }, func() {
+					m.stateBadge("priv", locales.ServicePrivileged, "success")
+				}, func() {
+					m.stateBadge("priv", locales.ServiceUnprivileged, "")
+				})
 			})
 		})
-	}
-	m.sysProxyDialog(c)
-	m.tunDialog(c)
-	m.lanAuthDialog(c)
-	_ = p
+	})
+	m.sysProxyDialog()
+	m.tunDialog()
+	m.lanAuthDialog()
 }
 
 // dialogFrame is a dialog of settings: its title, its body, and Cancel and
 // Save, or Done alone when save is nil.
-func (m *mainUI) dialogFrame(c *ui.Context, key, title string, width float32, body func(), save func() bool) {
-	s := &m.settings
-	open := s.dialog == key
-	m.modal(c, "dlg-"+key, &open, func() {
-		ui.Column(c).Width(width).MaxHeight(660).Gap(14).Children(func() {
-			ui.Text(c, title).FontSize(15).FontWeight(650)
+func (m *mainUI) dialogFrame(key string, title any, width float32, body func(), save func() bool) {
+	s := m.settings.ensure()
+	open := ui.NewSignal(ui.Untrack(func() bool { return s.dialogSig.Get() == key }))
+	ui.Watch(func() bool { return s.dialogSig.Get() == key }, setVal(open))
+	m.modal("dlg-"+key, open, func() {
+		ui.Watch(open.Get, func(on, _ bool) {
+			if !on && s.dialogSig.Peek() == key {
+				s.closeDlg(key)
+			}
+		})
+		ui.Column().Style(style.Width(width), style.MaxHeight(660), style.Gap(14)).Children(func() {
+			ui.Text(readStrFn(title)).Style(style.FontSize(15), style.FontWeight(650))
 			// Grow alone: the column is as tall as its content, up to its
 			// maximum, and a body told to start from nothing (Basis 0)
 			// has no room to grow into there and shows as an empty dialog.
-			gutter(ui.Scroll(c).Grow(1).Gap(14), 14).Children(body)
-			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
+			gutter(ui.ScrollView().Style(style.Grow(1), style.Gap(14)), 14).Children(body)
+			ui.Row().Style(style.Gap(8), style.Justify(style.End)).Children(func() {
 				if save == nil {
-					if m.button(c, "done", locales.CommonDone(), nil, "primary").Clicked() {
-						s.dialog = ""
-					}
+					m.button("done", locales.CommonDone, nil, "primary").OnClick(func() {
+						s.closeDlg(key)
+					})
 					return
 				}
-				if m.button(c, "cancel", locales.CommonCancel(), nil, "").Clicked() {
-					s.dialog = ""
-				}
-				if m.button(c, "save", locales.CommonSave(), nil, "primary").Clicked() && save() {
-					s.dialog = ""
-				}
+				m.button("cancel", locales.CommonCancel, nil, "").OnClick(func() {
+					s.closeDlg(key)
+				})
+				m.button("save", locales.CommonSave, nil, "primary").OnClick(func() {
+					if save() {
+						s.closeDlg(key)
+					}
+				})
 			})
 		})
 	})
-	if !open && s.dialog == key {
-		s.dialog = ""
-	}
 }
 
-func (m *mainUI) sysProxyDialog(c *ui.Context) {
-	s, p, a := &m.settings, m.pal, m.a
-	m.dialogFrame(c, "sysproxy", locales.SettingsSysproxySettings(), 620, func() {
-		ui.Column(c).Padding(12, 14).Gap(6).Radius(8).Background(p.Surface2).Children(func() {
-			ui.Text(c, locales.SettingsOsProxyNow()).FontSize(12).FontWeight(600).TextColor(p.TextMuted)
-			if s.spNow == nil {
-				ui.Spinner(c)
-			} else {
-				ui.Text(c, *s.spNow).FontSize(12.5).Font("ui-monospace").Wrap()
-			}
+func (m *mainUI) sysProxyDialog() {
+	s, a := m.settings.ensure(), m.a
+	m.dialogFrame("sysproxy", locales.SettingsSysproxySettings, 620, func() {
+		ui.Column().Style(style.Padding(12, 14), style.Gap(6), style.Radius(8), style.Background(m.cSurface2)).Children(func() {
+			ui.Text(locales.SettingsOsProxyNow).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(style.Palette.TextMuted))
+			ui.Show(func() bool { return s.spNowSig.Get() == nil }, func() {
+				ui.Spinner()
+			}, func() {
+				ui.Text(func() string {
+					if p := s.spNowSig.Get(); p != nil {
+						return *p
+					}
+					return ""
+				}).Style(style.FontSize(12.5), style.Font("ui-monospace"))
+			})
 		})
-		ui.Row(c).Gap(12).Children(func() {
-			m.rowField(c, locales.SettingsProxyHost(), locales.SettingsProxyHostHint(), "", func() { ui.TextInput(c.Key("host"), &s.sp.Host) })
-			m.rowField(c, locales.SettingsGuardInterval(), locales.SettingsGuardHint(), "", func() {
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Switch(c.Key("guard"), &s.sp.Guard)
-					ui.TextInput(c.Key("interval"), &s.guard).Width(90)
-					ui.Text(c, locales.CommonSeconds()).TextColor(p.TextMuted)
+		ui.Row().Style(style.Gap(12)).Children(func() {
+			m.rowField(locales.SettingsProxyHost, locales.SettingsProxyHostHint, "", func() {
+				ui.TextInput(s.spHostSig).Key("host")
+			})
+			m.rowField(locales.SettingsGuardInterval, locales.SettingsGuardHint, "", func() {
+				ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+					ui.Switch(s.spGuardSig, "").Key("guard").Label(locales.SettingsGuardInterval)
+					ui.TextInput(s.guardSig).Key("interval").Style(style.Width(90))
+					ui.Text(locales.CommonSeconds).Style(style.TextColor(style.Palette.TextMuted))
 				})
 			})
 		})
-		m.rows(c, "opts", func() {
-			m.setting(c, "pac", locales.SettingsPacMode(), locales.SettingsPacDesc(), func() {
-				if m.button(c, "edit", locales.SettingsEditPac(), nil, "").Clicked() {
-					s.pacOpen = true
+		m.rows("opts", func() {
+			m.setting("pac", locales.SettingsPacMode, locales.SettingsPacDesc, func() {
+				m.button("edit", locales.SettingsEditPac, nil, "").OnClick(func() {
 					s.pac = newCode(s.sp.PACScript, "proxy.pac.js", false)
-				}
-				ui.Switch(c.Key("sw"), &s.sp.PAC)
+					s.pacOpen = true
+					s.pacOpenSig.Set(true)
+				})
+				ui.Switch(s.spPACSig, "").Key("sw").Label(locales.SettingsPacMode)
 			})
-			m.setting(c, "def", locales.SettingsDefaultBypass(), strings.Join((SettingsService{a}).DefaultBypass(), ", "), func() {
-				ui.Switch(c.Key("sw"), &s.sp.UseDefaultBypass)
+			m.setting("def", locales.SettingsDefaultBypass, strings.Join((SettingsService{a}).DefaultBypass(), ", "), func() {
+				ui.Switch(s.spUseDefBypassSig, "").Key("sw").Label(locales.SettingsDefaultBypass)
 			})
 		})
-		m.field(c, locales.SettingsBypass(), locales.SettingsBypassHint(), "", func() {
-			ui.TextArea(c.Key("bypass"), &s.spBypass).Placeholder("*.example.com, 10.0.0.0/8").Font("ui-monospace").Height(80)
+		m.field(locales.SettingsBypass, locales.SettingsBypassHint, "", func() {
+			ui.TextArea(s.spBypassSig).Placeholder("*.example.com, 10.0.0.0/8").Key("bypass").Style(style.Font("ui-monospace"), style.Height(80))
 		})
-		if s.pacOpen && s.pac != nil {
-			m.modal(c, "pac", &s.pacOpen, func() {
-				ui.Column(c).Width(640).Height(460).Gap(10).Children(func() {
-					ui.Text(c, locales.SettingsEditPac()).FontSize(15).FontWeight(650)
-					ui.Column(c).Grow(1).Radius(8).Border(1, p.Border).Clip().Children(func() { editor.View(c.Key("ed"), s.pac).Grow(1).FillWidth() })
-					ui.Text(c, locales.SettingsPacPlaceholders()).FontSize(12).TextColor(p.TextMuted).Wrap()
-					ui.Row(c).Justify(ui.End).Children(func() {
-						if m.button(c, "done", locales.CommonDone(), nil, "primary").Clicked() {
-							s.sp.PACScript, s.pacOpen = s.pac.Buffer.String(), false
-						}
+		m.modal("pac", s.pacOpenSig, func() {
+			ui.Watch(s.pacOpenSig.Get, func(open, _ bool) { s.pacOpen = open })
+			ui.Show(func() bool { return s.pac != nil }, func() {
+				ui.Column().Style(style.Width(640), style.Height(460), style.Gap(10)).Children(func() {
+					ui.Text(locales.SettingsEditPac).Style(style.FontSize(15), style.FontWeight(650))
+					ui.Column().Style(style.Grow(1), style.Radius(8), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Overflow(style.Clip)).Children(func() {
+						editor.View(s.pac).Key("ed").Style(style.Grow(1), style.Width(style.Fill))
+					})
+					ui.Text(locales.SettingsPacPlaceholders).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+					ui.Row().Style(style.Justify(style.End)).Children(func() {
+						m.button("done", locales.CommonDone, nil, "primary").OnClick(func() {
+							s.sp.PACScript = s.pac.Buffer.String()
+							s.pacOpen = false
+							s.pacOpenSig.Set(false)
+						})
 					})
 				})
 			})
-		}
+		})
 	}, func() bool {
 		sp := s.sp
-		sp.Enabled = m.st.SystemProxy.Enabled
-		sp.Bypass = s.spBypass
-		if n, err := strconv.Atoi(strings.TrimSpace(s.guard)); err == nil && n > 0 {
+		sp.Host = s.spHostSig.Peek()
+		sp.Guard = s.spGuardSig.Peek()
+		sp.PAC = s.spPACSig.Peek()
+		sp.UseDefaultBypass = s.spUseDefBypassSig.Peek()
+		sp.Enabled = m.settingsRead().SystemProxy.Enabled
+		sp.Bypass = s.spBypassSig.Peek()
+		if n, err := strconv.Atoi(strings.TrimSpace(s.guardSig.Peek())); err == nil && n > 0 {
 			sp.GuardInterval = n
 		}
 		m.set("systemProxy", sp)
@@ -914,18 +1349,19 @@ func (m *mainUI) sysProxyDialog(c *ui.Context) {
 	})
 }
 
-func (m *mainUI) tunDialog(c *ui.Context) {
-	s, p := &m.settings, m.pal
-	m.dialogFrame(c, "tun", locales.SettingsTunSettings(), 620, func() {
-		m.field(c, locales.SettingsStack(), locales.SettingsStackHint(), "", func() {
+func (m *mainUI) tunDialog() {
+	s := m.settings.ensure()
+	m.dialogFrame("tun", locales.SettingsTunSettings, 620, func() {
+		m.field(locales.SettingsStack, locales.SettingsStackHint, "", func() {
 			stacks := []string{"mixed", "gvisor", "system"}
-			ui.Row(c).Children(func() {
-				if i := m.segmented(c, "stack", max(0, slices.Index(stacks, s.tun.Stack)), "Mixed", "gVisor", "System"); i >= 0 {
+			ui.Row().Children(func() {
+				m.segmented("stack", func() int { return max(0, slices.Index(stacks, s.tunStackSig.Get())) }, func(i int) {
 					s.tun.Stack = stacks[i]
-				}
+					s.tunStackSig.Set(stacks[i])
+				}, "Mixed", "gVisor", "System")
 			})
 		})
-		ui.Row(c).Gap(12).Children(func() {
+		ui.Row().Style(style.Gap(12)).Children(func() {
 			ph := "mygo0"
 			switch m.info.OS {
 			case "darwin":
@@ -933,27 +1369,46 @@ func (m *mainUI) tunDialog(c *ui.Context) {
 			case "windows":
 				ph = "MyGO"
 			}
-			m.rowField(c, locales.SettingsDevice(), locales.SettingsDeviceHint(), "", func() { ui.TextInput(c.Key("dev"), &s.tun.Device).Placeholder(ph) })
-			m.rowField(c, "MTU", "", "", func() { ui.TextInput(c.Key("mtu"), &s.mtu).Width(120) })
+			m.rowField(locales.SettingsDevice, locales.SettingsDeviceHint, "", func() {
+				ui.TextInput(s.tunDevSig).Placeholder(ph).Key("dev")
+			})
+			m.rowField("MTU", "", "", func() {
+				ui.TextInput(s.mtuSig).Key("mtu").Style(style.Width(120))
+			})
 		})
-		m.rows(c, "opts", func() {
-			m.setting(c, "route", locales.SettingsAutoRoute(), locales.SettingsAutoRouteDesc(), func() { ui.Switch(c.Key("sw"), &s.tun.AutoRoute) })
-			m.setting(c, "strict", locales.SettingsStrictRoute(), locales.SettingsStrictRouteDesc(), func() { ui.Switch(c.Key("sw"), &s.tun.StrictRoute) })
-			m.setting(c, "detect", locales.SettingsAutoDetect(), locales.SettingsAutoDetectDesc(), func() { ui.Switch(c.Key("sw"), &s.tun.AutoDetectInterface) })
+		m.rows("opts", func() {
+			m.setting("route", locales.SettingsAutoRoute, locales.SettingsAutoRouteDesc, func() {
+				ui.Switch(s.tunAutoRouteSig, "").Key("sw").Label(locales.SettingsAutoRoute)
+			})
+			m.setting("strict", locales.SettingsStrictRoute, locales.SettingsStrictRouteDesc, func() {
+				ui.Switch(s.tunStrictRouteSig, "").Key("sw").Label(locales.SettingsStrictRoute)
+			})
+			m.setting("detect", locales.SettingsAutoDetect, locales.SettingsAutoDetectDesc, func() {
+				ui.Switch(s.tunAutoDetectSig, "").Key("sw").Label(locales.SettingsAutoDetect)
+			})
 			if m.info.OS == "linux" {
-				m.setting(c, "redirect", locales.SettingsAutoRedirect(), locales.SettingsAutoRedirectDesc(), func() { ui.Switch(c.Key("sw"), &s.tun.AutoRedirect) })
+				m.setting("redirect", locales.SettingsAutoRedirect, locales.SettingsAutoRedirectDesc, func() {
+					ui.Switch(s.tunAutoRedirectSig, "").Key("sw").Label(locales.SettingsAutoRedirect)
+				})
 			}
 		})
-		m.field(c, locales.SettingsDnsHijack(), locales.SettingsDnsHijackHint(), "", func() { ui.TextInput(c.Key("hijack"), &s.hijack).Font("ui-monospace") })
-		m.field(c, locales.SettingsExcludeRoutes(), locales.SettingsExcludeRoutesHint(), "", func() {
-			ui.TextArea(c.Key("exclude"), &s.exclude).Placeholder("192.168.0.0/16").Font("ui-monospace").Height(70)
+		m.field(locales.SettingsDnsHijack, locales.SettingsDnsHijackHint, "", func() {
+			ui.TextInput(s.hijackSig).Key("hijack").Style(style.Font("ui-monospace"))
 		})
-		_ = p
+		m.field(locales.SettingsExcludeRoutes, locales.SettingsExcludeRoutesHint, "", func() {
+			ui.TextArea(s.excludeSig).Placeholder("192.168.0.0/16").Key("exclude").Style(style.Font("ui-monospace"), style.Height(70))
+		})
 	}, func() bool {
 		t := s.tun
-		t.Enabled = m.st.Tun.Enabled
-		t.DNSHijack, t.RouteExcludeAddress = splitList(s.hijack), splitList(s.exclude)
-		if n, err := strconv.Atoi(strings.TrimSpace(s.mtu)); err == nil && n >= 576 && n <= 65535 {
+		t.Stack = s.tunStackSig.Peek()
+		t.Device = s.tunDevSig.Peek()
+		t.AutoRoute = s.tunAutoRouteSig.Peek()
+		t.StrictRoute = s.tunStrictRouteSig.Peek()
+		t.AutoDetectInterface = s.tunAutoDetectSig.Peek()
+		t.AutoRedirect = s.tunAutoRedirectSig.Peek()
+		t.Enabled = m.settingsRead().Tun.Enabled
+		t.DNSHijack, t.RouteExcludeAddress = splitList(s.hijackSig.Peek()), splitList(s.excludeSig.Peek())
+		if n, err := strconv.Atoi(strings.TrimSpace(s.mtuSig.Peek())); err == nil && n >= 576 && n <= 65535 {
 			t.MTU = n
 		}
 		m.set("tun", t)
@@ -961,39 +1416,65 @@ func (m *mainUI) tunDialog(c *ui.Context) {
 	})
 }
 
-func (m *mainUI) lanAuthDialog(c *ui.Context) {
-	s, a := &m.settings, m.a
-	invalid := strings.TrimSpace(s.lan.Username) == "" || s.lan.Password == "" || strings.Contains(s.lan.Username, ":")
-	m.dialogFrame(c, "lanauth", locales.SettingsLanAuthTitle(), 440, func() {
-		errText := ""
-		if strings.Contains(s.lan.Username, ":") {
-			errText = ":"
+func (m *mainUI) lanAuthDialog() {
+	s, a := m.settings.ensure(), m.a
+	m.dialogFrame("lanauth", locales.SettingsLanAuthTitle, 440, func() {
+		errTextFn := func() string {
+			if strings.Contains(s.lanUserSig.Get(), ":") {
+				return ":"
+			}
+			return ""
 		}
-		m.field(c, locales.SettingsLanAuthUser(), "", errText, func() { ui.TextInput(c.Key("user"), &s.lan.Username).Font("ui-monospace") })
-		m.field(c, locales.SettingsLanAuthPass(), locales.SettingsLanAuthHint(), "", func() {
-			ui.Row(c).Gap(6).Children(func() {
-				in := ui.TextInput(c.Key("pass"), &s.lan.Password).Font("ui-monospace").Grow(1)
-				if !s.lanShown {
-					in.Password()
+		m.field(locales.SettingsLanAuthUser, "", errTextFn, func() {
+			ui.TextInput(s.lanUserSig).Key("user").Style(style.Font("ui-monospace"))
+		})
+		m.field(locales.SettingsLanAuthPass, locales.SettingsLanAuthHint, "", func() {
+			ui.Row().Style(style.Gap(6)).Children(func() {
+				ui.TextInput(s.lanPassSig).Password(func() bool { return !s.lanShownSig.Get() }).Key("pass").Style(style.Font("ui-monospace"), style.Grow(1))
+				tipFn := func() string {
+					if s.lanShownSig.Get() {
+						return locales.CommonHide()
+					}
+					return locales.CommonShow()
 				}
-				icon, tip := icEye, locales.CommonShow()
-				if s.lanShown {
-					icon, tip = icEyeOff, locales.CommonHide()
-				}
-				if m.iconButton(c, "eye", icon, tip).Size(32, 32).Clicked() {
-					s.lanShown = !s.lanShown
-				}
-				if m.iconButton(c, "dice", icDices, locales.SettingsLanAuthRandom()).Size(32, 32).Clicked() {
-					s.lan.Password, s.lanShown = (SettingsService{a}).RandomSecret(), true
-				}
+				hotEye := ui.NewSignal(false)
+				eyeBtn := ui.ButtonBase().Key("eye").Style(
+					style.Width(32), style.Height(32), style.Radius(8),
+					style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true),
+					style.Hover(style.Background(style.Palette.SurfaceHover)),
+				).Label(tipFn).Tooltip(tipFn)
+				pressable(eyeBtn)
+				eyeBtn.OnHover(hotEye.Set)
+				eyeBtn.Children(func() {
+					ui.DynamicOn(s.lanShownSig.Get, func(shown bool) {
+						ic := icEye
+						if shown {
+							ic = icEyeOff
+						}
+						m.icon(ic, 15, style.Palette.TextMuted, hotEye)
+					})
+				})
+				eyeBtn.OnClick(func() {
+					next := !s.lanShownSig.Peek()
+					s.lanShown = next
+					s.lanShownSig.Set(next)
+				})
+				m.iconButton("dice", icDices, locales.SettingsLanAuthRandom).Style(style.Width(32), style.Height(32)).OnClick(func() {
+					pw := (SettingsService{a}).RandomSecret()
+					s.lan.Password, s.lanShown = pw, true
+					s.lanPassSig.Set(pw)
+					s.lanShownSig.Set(true)
+				})
 			})
 		})
 	}, func() bool {
-		if invalid {
+		u, pw := s.lanUserSig.Peek(), s.lanPassSig.Peek()
+		if strings.TrimSpace(u) == "" || pw == "" || strings.Contains(u, ":") {
 			return false
 		}
 		l := s.lan
-		l.Username = strings.TrimSpace(l.Username)
+		l.Username = strings.TrimSpace(u)
+		l.Password = pw
 		l.Enabled = l.Enabled || s.lanEnable
 		m.set("clash.lanAuth", l)
 		return true
@@ -1002,172 +1483,257 @@ func (m *mainUI) lanAuthDialog(c *ui.Context) {
 
 // ---- The core ----
 
-func (m *mainUI) clashTab(c *ui.Context) {
-	s, p, a, st := &m.settings, m.pal, m.a, m.st
-	cl := st.Clash
-	if !s.loaded {
-		s.loaded = true
-		win := m.window()
-		go func() {
-			ifaces := (AppService{a}).NetworkInterfaces()
-			geo, _ := (Core{a}).GeoFiles(context.Background())
-			win.Update(func() { s.ifaces, s.geo = ifaces, geo })
-		}()
-	}
-	act := func(key, ok string, fn func() error) {
-		s.busy = key
-		m.run(locales.CommonFailed(), fn, func(err error) {
-			s.busy = ""
-			if err == nil {
-				m.notices = append(m.notices, Notice{Level: "success", Message: ok})
-			}
-		})
-	}
-	m.section(c, "core", locales.SettingsCore(), func() {
-		ports := []string{fmt.Sprintf("mixed %d", cl.MixedPort)}
-		if cl.SocksEnabled {
-			ports = append(ports, fmt.Sprintf("socks %d", cl.SocksPort))
-		}
-		if cl.HTTPEnabled {
-			ports = append(ports, fmt.Sprintf("http %d", cl.HTTPPort))
-		}
-		if cl.RedirEnabled && m.info.OS != "windows" {
-			ports = append(ports, fmt.Sprintf("redir %d", cl.RedirPort))
-		}
-		if cl.TProxyEnabled && m.info.OS == "linux" {
-			ports = append(ports, fmt.Sprintf("tproxy %d", cl.TProxyPort))
-		}
-		m.setting(c, "ports", locales.SettingsPorts(), strings.Join(ports, " · "), func() {
-			if m.button(c, "edit", locales.CommonEdit(), nil, "").Clicked() {
-				s.dialog, s.clash, s.inUse = "ports", cl, map[string]bool{}
-				s.ports = map[string]string{"mixed": strconv.Itoa(cl.MixedPort), "socks": strconv.Itoa(cl.SocksPort), "http": strconv.Itoa(cl.HTTPPort),
-					"redir": strconv.Itoa(cl.RedirPort), "tproxy": strconv.Itoa(cl.TProxyPort)}
-			}
-		})
-		m.swRow(c, "ipv6", "IPv6", locales.SettingsIpv6Desc(), cl.IPv6, "clash.ipv6")
-		m.swRow(c, "unified", locales.SettingsUnifiedDelay(), locales.SettingsUnifiedDelayDesc(), cl.UnifiedDelay, "clash.unifiedDelay")
-		m.swRow(c, "tcpc", locales.SettingsTcpConcurrent(), locales.SettingsTcpConcurrentDesc(), cl.TCPConcurrent, "clash.tcpConcurrent")
-		selRow(m, c, "find", locales.SettingsFindProcess(), locales.SettingsFindProcessDesc(), cl.FindProcessMode, []string{"", "strict", "always", "off"},
-			[]string{locales.SettingsFollowProfile(), locales.SettingsFindProcessStrict(), locales.SettingsFindProcessAlways(), locales.SettingsFindProcessOff()}, "clash.findProcessMode", 150)
-		names := []string{""}
-		labels := []string{locales.SettingsAuto()}
-		for _, i := range s.ifaces {
-			names = append(names, i.Name)
-			l := i.Name
-			if len(i.Addrs) > 0 {
-				l += " " + i.Addrs[0]
-			}
-			labels = append(labels, l)
-		}
-		selRow(m, c, "iface", locales.SettingsInterface(), locales.SettingsInterfaceDesc(), cl.Interface, names, labels, "clash.interface", 200)
-		levels := []string{"debug", "info", "warning", "error", "silent"}
-		labels = nil
-		for _, l := range levels {
-			labels = append(labels, m.T("logs."+l))
-		}
-		selRow(m, c, "level", locales.SettingsLogLevel(), locales.SettingsLogLevelDesc(), cl.LogLevel, levels, labels, "clash.logLevel", 130)
-		desc := locales.SettingsControllerOff()
-		if cl.Controller.Enabled {
-			desc = cl.Controller.Address
-		}
-		m.setting(c, "ctrl", locales.SettingsController(), desc, func() {
-			if m.button(c, "conf", locales.CommonConfigure(), nil, "").Clicked() {
-				s.dialog, s.ctrl, s.origins, s.uis, s.newUI = "controller", cl.Controller, strings.Join(cl.Controller.AllowOrigins, "\n"), slices.Clone(st.WebUIs), ""
-			}
-		})
-	})
-	m.section(c, "geo", locales.SettingsGeo(), func() {
-		selRow(m, c, "src", locales.SettingsGeoSource(), locales.SettingsGeoSourceDesc(), cl.GeoMirror, []bool{true, false}, []string{locales.SettingsGeoMirror(), locales.SettingsGeoOfficial()}, "clash.geoMirror", 170)
-		m.swRow(c, "auto", locales.SettingsGeoAuto(), locales.SettingsGeoAutoDesc(), cl.GeoAutoUpdate, "clash.geoAutoUpdate")
-		m.collapseRows(c, "geo-interval", cl.GeoAutoUpdate, func() {
-			m.setting(c, "interval", locales.SettingsGeoInterval(), locales.SettingsGeoIntervalDesc(), func() {
-				m.numberIn(c, "geo", cmp.Or(cl.GeoUpdateInterval, 24), 1, 168, 110, func(n int) { m.set("clash.geoUpdateInterval", n) })
-			})
-		})
-		var files []string
-		for _, f := range s.geo {
-			files = append(files, f.Name+" · "+fmtBytes(f.Size)+" · "+m.relTime(time.Unix(f.Updated, 0)))
-		}
-		desc := locales.SettingsGeoNone()
-		if len(files) > 0 {
-			desc = strings.Join(files, "  ·  ")
-		}
-		m.setting(c, "files", locales.SettingsGeoFiles(), desc, func() {
-			if s.geoBusy {
-				ui.Spinner(c)
-			} else if m.button(c, "update", locales.SettingsGeoUpdateNow(), nil, "").Clicked() {
-				s.geoBusy = true
-				m.run(locales.SettingsGeoUpdateFailed(), func() error { return Core{a}.UpdateGeo(context.Background()) }, func(err error) {
-					s.geoBusy, s.loaded = false, false
-					if err == nil {
-						m.notices = append(m.notices, Notice{Level: "success", Message: locales.SettingsGeoUpdated()})
-					}
+func (m *mainUI) clashTab() {
+	s, a := m.settings.ensure(), m.a
+	ui.Current().Post(func() {
+		if !s.loaded && a != nil {
+			s.loaded = true
+			win := m.window()
+			go func() {
+				ifaces := (AppService{a}).NetworkInterfaces()
+				geo, _ := (Core{a}).GeoFiles(context.Background())
+				win.Update(func() {
+					s.ifaces, s.geo = ifaces, geo
+					s.ifacesSig.Set(ifaces)
+					s.geoSig.Set(geo)
 				})
-			}
-		})
+			}()
+		}
 	})
-	m.section(c, "chain", locales.SettingsChain(), func() { m.chainsEditor(c) })
-	m.section(c, "dns", "DNS", func() {
-		m.setting(c, "override", locales.SettingsDnsOverrideDefault(), locales.SettingsDnsOverrideDesc(), func() {
-			if m.button(c, "edit", locales.CommonEdit(), nil, "").Clicked() {
-				s.dialog, s.dns = "dns", newCode(st.DNS.Config, "dns.yaml", false)
-			}
-			v := st.DNS.DefaultOverride
-			if ui.Switch(c.Key("sw"), &v).Changed() {
-				m.set("dns.defaultOverride", v)
+	act := func(key, ok string, fn func() error) {
+		s.setBusy(key)
+		m.run(locales.CommonFailed(), fn, func(err error) {
+			s.setBusy("")
+			if err == nil {
+				m.notice(Notice{Level: "success", Message: ok})
 			}
 		})
-		m.setting(c, "flush", locales.SettingsFlushDns(), locales.SettingsFlushDnsDesc(), func() {
-			if s.busy == "dns" {
-				ui.Spinner(c)
-			} else if m.button(c, "dns", "DNS", nil, "").Clicked() {
-				act("dns", locales.SettingsFlushed(), func() error { return Core{a}.FlushDNS(context.Background()) })
+	}
+	m.section("core", locales.SettingsCore, func() {
+		portsSummaryFn := func() string {
+			cl := m.settingsRead().Clash
+			ports := []string{fmt.Sprintf("mixed %d", cl.MixedPort)}
+			if cl.SocksEnabled {
+				ports = append(ports, fmt.Sprintf("socks %d", cl.SocksPort))
 			}
-			if s.busy == "fakeip" {
-				ui.Spinner(c)
-			} else if m.button(c, "fakeip", "Fake IP", nil, "").Clicked() {
-				act("fakeip", locales.SettingsFlushed(), func() error { return Core{a}.FlushFakeIP(context.Background()) })
+			if cl.HTTPEnabled {
+				ports = append(ports, fmt.Sprintf("http %d", cl.HTTPPort))
 			}
-		})
-	})
-	m.section(c, "latency", locales.SettingsLatency(), func() {
-		m.setting(c, "url", locales.SettingsTestUrl(), locales.SettingsTestUrlDesc(), func() {
-			if !s.urlSet {
-				s.urlSet, s.testURL = true, st.Latency.URL
+			if cl.RedirEnabled && m.info.OS != "windows" {
+				ports = append(ports, fmt.Sprintf("redir %d", cl.RedirPort))
 			}
-			in := ui.TextInput(c.Key("in"), &s.testURL).Font("ui-monospace").Width(280)
-			if s.testURL != st.Latency.URL && (in.Submitted() || !in.Focused()) {
-				m.set("latency.url", s.testURL)
+			if cl.TProxyEnabled && m.info.OS == "linux" {
+				ports = append(ports, fmt.Sprintf("tproxy %d", cl.TProxyPort))
 			}
-		})
-		m.setting(c, "timeout", locales.SettingsTestTimeout(), locales.SettingsTestTimeoutDesc(), func() {
-			m.numberIn(c, "timeout", st.Latency.TimeoutMs, 100, 60000, 100, func(n int) { m.set("latency.timeoutMs", n) })
-			ui.Text(c, "ms").TextColor(p.TextMuted)
-		})
-		m.setting(c, "auto", locales.SettingsAutoCheck(), locales.SettingsAutoCheckDesc(), func() {
-			m.collapseInline(c, "autocheck", st.Latency.AutoCheck, func() {
-				m.numberIn(c, "autocheck", st.Latency.AutoCheckMinutes, 1, 1440, 80, func(n int) { m.set("latency.autoCheckMinutes", n) })
-				ui.Text(c, locales.CommonMinutes()).TextColor(p.TextMuted).SingleLine()
+			return strings.Join(ports, " · ")
+		}
+		m.setting("ports", locales.SettingsPorts, portsSummaryFn, func() {
+			m.button("edit", locales.CommonEdit, nil, "").OnClick(func() {
+				cl := m.settingsRead().Clash
+				s.clash, s.inUse = cl, map[string]bool{}
+				s.ports = map[string]string{
+					"mixed": strconv.Itoa(cl.MixedPort), "socks": strconv.Itoa(cl.SocksPort),
+					"http": strconv.Itoa(cl.HTTPPort), "redir": strconv.Itoa(cl.RedirPort), "tproxy": strconv.Itoa(cl.TProxyPort),
+				}
+				s.clashSocksOnSig.Set(cl.SocksEnabled)
+				s.clashHttpOnSig.Set(cl.HTTPEnabled)
+				s.clashRedirOnSig.Set(cl.RedirEnabled)
+				s.clashTproxyOnSig.Set(cl.TProxyEnabled)
+				s.portsVer.Update(incU64)
+				s.inUseVer.Update(incU64)
+				s.openDlg("ports")
 			})
-			v := st.Latency.AutoCheck
-			if ui.Switch(c.Key("sw"), &v).Changed() {
-				m.set("latency.autoCheck", v)
+		})
+		m.swRow("ipv6", "IPv6", locales.SettingsIpv6Desc, func() bool { return m.settingsRead().Clash.IPv6 }, "clash.ipv6")
+		m.swRow("unified", locales.SettingsUnifiedDelay, locales.SettingsUnifiedDelayDesc, func() bool { return m.settingsRead().Clash.UnifiedDelay }, "clash.unifiedDelay")
+		m.swRow("tcpc", locales.SettingsTcpConcurrent, locales.SettingsTcpConcurrentDesc, func() bool { return m.settingsRead().Clash.TCPConcurrent }, "clash.tcpConcurrent")
+		selRow(m, "find", locales.SettingsFindProcess, locales.SettingsFindProcessDesc, func() string { return m.settingsRead().Clash.FindProcessMode }, []string{"", "strict", "always", "off"},
+			func() []string {
+				return []string{locales.SettingsFollowProfile(), locales.SettingsFindProcessStrict(), locales.SettingsFindProcessAlways(), locales.SettingsFindProcessOff()}
+			}, "clash.findProcessMode", 150)
+		ifaceOptsFn := func() (names, labels []string) {
+			names = []string{""}
+			labels = []string{locales.SettingsAuto()}
+			for _, i := range s.ifacesSig.Get() {
+				names = append(names, i.Name)
+				l := i.Name
+				if len(i.Addrs) > 0 {
+					l += " " + i.Addrs[0]
+				}
+				labels = append(labels, l)
 			}
+			return
+		}
+		selRow(m, "iface", locales.SettingsInterface, locales.SettingsInterfaceDesc, func() string { return m.settingsRead().Clash.Interface },
+			func() []string { nm, _ := ifaceOptsFn(); return nm }, func() []string { _, lb := ifaceOptsFn(); return lb }, "clash.interface", 200)
+		levels := []string{"debug", "info", "warning", "error", "silent"}
+		levelLabelsFn := func() []string {
+			labels := make([]string, 0, len(levels))
+			for _, l := range levels {
+				labels = append(labels, m.T("logs."+l))
+			}
+			return labels
+		}
+		selRow(m, "level", locales.SettingsLogLevel, locales.SettingsLogLevelDesc, func() string { return m.settingsRead().Clash.LogLevel }, levels, levelLabelsFn, "clash.logLevel", 130)
+		ctrlDescFn := func() string {
+			cl := m.settingsRead().Clash
+			if cl.Controller.Enabled {
+				return cl.Controller.Address
+			}
+			return locales.SettingsControllerOff()
+		}
+		m.setting("ctrl", locales.SettingsController, ctrlDescFn, func() {
+			m.button("conf", locales.CommonConfigure, nil, "").OnClick(func() {
+				st := m.settingsRead()
+				cl := st.Clash
+				s.ctrl = cl.Controller
+				s.origins = strings.Join(cl.Controller.AllowOrigins, "\n")
+				s.uis = slices.Clone(st.WebUIs)
+				s.newUI = ""
+				s.ctrlEnabledSig.Set(s.ctrl.Enabled)
+				s.ctrlAddrSig.Set(s.ctrl.Address)
+				s.ctrlSecretSig.Set(s.ctrl.Secret)
+				s.ctrlPrivSig.Set(s.ctrl.AllowPrivateNetwork)
+				s.originsSig.Set(s.origins)
+				s.uisSig.Set(s.uis)
+				s.newUISig.Set("")
+				s.openDlg("controller")
+			})
 		})
 	})
-	m.section(c, "behavior", locales.SettingsBehavior(), func() {
-		m.swRow(c, "autoclose", locales.SettingsAutoClose(), locales.SettingsAutoCloseDesc(), st.AutoCloseConnections, "autoCloseConnections")
-		m.swRow(c, "builtin", locales.SettingsBuiltin(), locales.SettingsBuiltinDesc(), st.BuiltinEnhanced, "builtinEnhanced")
+	m.section("geo", locales.SettingsGeo, func() {
+		selRow(m, "src", locales.SettingsGeoSource, locales.SettingsGeoSourceDesc, func() bool { return m.settingsRead().Clash.GeoMirror }, []bool{true, false},
+			func() []string { return []string{locales.SettingsGeoMirror(), locales.SettingsGeoOfficial()} }, "clash.geoMirror", 170)
+		m.swRow("auto", locales.SettingsGeoAuto, locales.SettingsGeoAutoDesc, func() bool { return m.settingsRead().Clash.GeoAutoUpdate }, "clash.geoAutoUpdate")
+		m.collapseRows("geo-interval", func() bool { return m.settingsRead().Clash.GeoAutoUpdate }, func() {
+			m.setting("interval", locales.SettingsGeoInterval, locales.SettingsGeoIntervalDesc, func() {
+				m.numberIn("geo", func() int { return cmp.Or(m.settingsRead().Clash.GeoUpdateInterval, 24) }, 1, 168, 110, func(n int) { m.set("clash.geoUpdateInterval", n) })
+			})
+		})
+		geoDescFn := func() string {
+			var files []string
+			for _, f := range s.geoSig.Get() {
+				files = append(files, f.Name+" · "+fmtBytes(f.Size))
+			}
+			if len(files) > 0 {
+				return strings.Join(files, "  ·  ")
+			}
+			return locales.SettingsGeoNone()
+		}
+		m.setting("files", locales.SettingsGeoFiles, geoDescFn, func() {
+			ui.Show(s.geoBusySig, func() {
+				ui.Spinner()
+			}, func() {
+				m.button("update", locales.SettingsGeoUpdateNow, nil, "").OnClick(func() {
+					s.geoBusy = true
+					s.geoBusySig.Set(true)
+					m.run(locales.SettingsGeoUpdateFailed(), func() error { return Core{a}.UpdateGeo(context.Background()) }, func(err error) {
+						s.geoBusy, s.loaded = false, false
+						s.geoBusySig.Set(false)
+						if err == nil {
+							m.notice(Notice{Level: "success", Message: locales.SettingsGeoUpdated()})
+						}
+					})
+				})
+			})
+		})
+	})
+	m.section("chain", locales.SettingsChain, func() { m.chainsEditor() })
+	m.section("dns", "DNS", func() {
+		m.setting("override", locales.SettingsDnsOverrideDefault, locales.SettingsDnsOverrideDesc, func() {
+			m.button("edit", locales.CommonEdit, nil, "").OnClick(func() {
+				s.dns = newCode(m.settingsRead().DNS.Config, "dns.yaml", false)
+				s.openDlg("dns")
+			})
+			sw := ui.NewSignal(ui.Untrack(func() bool { return m.settingsRead().DNS.DefaultOverride }))
+			ui.Watch(func() bool { return m.settingsRead().DNS.DefaultOverride }, setVal(sw))
+			ui.Switch(sw, "").Key("sw").Label(locales.SettingsDnsOverrideDefault).OnChange(func() {
+				m.set("dns.defaultOverride", sw.Peek())
+			})
+		})
+		m.setting("flush", locales.SettingsFlushDns, locales.SettingsFlushDnsDesc, func() {
+			ui.Show(func() bool { return s.busySig.Get() == "dns" }, func() {
+				ui.Spinner()
+			}, func() {
+				m.button("dns", "DNS", nil, "").OnClick(func() {
+					act("dns", locales.SettingsFlushed(), func() error { return Core{a}.FlushDNS(context.Background()) })
+				})
+			})
+			ui.Show(func() bool { return s.busySig.Get() == "fakeip" }, func() {
+				ui.Spinner()
+			}, func() {
+				m.button("fakeip", "Fake IP", nil, "").OnClick(func() {
+					act("fakeip", locales.SettingsFlushed(), func() error { return Core{a}.FlushFakeIP(context.Background()) })
+				})
+			})
+		})
+	})
+	m.section("latency", locales.SettingsLatency, func() {
+		m.setting("url", locales.SettingsTestUrl, locales.SettingsTestUrlDesc, func() {
+			focused := false
+			ui.Current().Post(func() {
+				if !s.urlSet {
+					s.urlSet, s.testURL = true, m.settingsRead().Latency.URL
+					s.testURLSig.Set(s.testURL)
+				}
+			})
+			ui.Watch(func() string { return m.settingsRead().Latency.URL }, func(u, _ string) {
+				if !focused {
+					s.testURL = u
+					s.testURLSig.Set(u)
+				}
+			})
+			commit := func() {
+				u := s.testURLSig.Peek()
+				if u != m.settingsRead().Latency.URL {
+					s.testURL = u
+					m.set("latency.url", u)
+				}
+			}
+			in := ui.TextInput(s.testURLSig).OnSubmit(commit)
+			in.Key("in").Style(style.Font("ui-monospace"), style.Width(280))
+			in.OnFocus(func(f bool) {
+				focused = f
+				if !f {
+					commit()
+				}
+			})
+		})
+		m.setting("timeout", locales.SettingsTestTimeout, locales.SettingsTestTimeoutDesc, func() {
+			m.numberIn("timeout", func() int { return m.settingsRead().Latency.TimeoutMs }, 100, 60000, 100, func(n int) { m.set("latency.timeoutMs", n) })
+			ui.Text("ms").Style(style.TextColor(style.Palette.TextMuted))
+		})
+		m.setting("auto", locales.SettingsAutoCheck, locales.SettingsAutoCheckDesc, func() {
+			m.collapseInline("autocheck", func() bool { return m.settingsRead().Latency.AutoCheck }, func() {
+				m.numberIn("autocheck", func() int { return m.settingsRead().Latency.AutoCheckMinutes }, 1, 1440, 80, func(n int) { m.set("latency.autoCheckMinutes", n) })
+				ui.Text(locales.CommonMinutes).Style(style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
+			})
+			sw := ui.NewSignal(ui.Untrack(func() bool { return m.settingsRead().Latency.AutoCheck }))
+			ui.Watch(func() bool { return m.settingsRead().Latency.AutoCheck }, setVal(sw))
+			ui.Switch(sw, "").Key("sw").Label(locales.SettingsAutoCheck).OnChange(func() {
+				m.set("latency.autoCheck", sw.Peek())
+			})
+		})
+	})
+	m.section("behavior", locales.SettingsBehavior, func() {
+		m.swRow("autoclose", locales.SettingsAutoClose, locales.SettingsAutoCloseDesc, func() bool { return m.settingsRead().AutoCloseConnections }, "autoCloseConnections")
+		m.swRow("builtin", locales.SettingsBuiltin, locales.SettingsBuiltinDesc, func() bool { return m.settingsRead().BuiltinEnhanced }, "builtinEnhanced")
 		if m.info.OS == "windows" {
-			m.setting(c, "uwp", locales.SettingsUwp(), locales.SettingsUwpDesc(), func() {
-				if m.button(c, "conf", locales.CommonConfigure(), nil, "").Clicked() {
-					s.dialog, s.uwpApps, s.uwpErr, s.uwpQ, s.uwpOn = "uwp", nil, "", "", map[string]bool{}
+			m.setting("uwp", locales.SettingsUwp, locales.SettingsUwpDesc, func() {
+				m.button("conf", locales.CommonConfigure, nil, "").OnClick(func() {
+					s.uwpApps, s.uwpErr, s.uwpQ, s.uwpOn = nil, "", "", map[string]bool{}
+					s.uwpAppsSig.Set(nil)
+					s.uwpErrSig.Set("")
+					s.uwpQSig.Set("")
+					s.uwpVer.Update(incU64)
+					s.openDlg("uwp")
 					win := m.window()
 					go func() {
 						apps, err := (System{a}).UWPApps(context.Background())
 						win.Update(func() {
 							if err != nil {
 								s.uwpErr = err.Error()
+								s.uwpErrSig.Set(s.uwpErr)
 								return
 							}
 							s.uwpApps = cmpSlice(apps)
@@ -1176,16 +1742,18 @@ func (m *mainUI) clashTab(c *ui.Context) {
 									s.uwpOn[ap.SID] = true
 								}
 							}
+							s.uwpAppsSig.Set(s.uwpApps)
+							s.uwpVer.Update(incU64)
 						})
 					}()
-				}
+				})
 			})
 		}
 	})
-	m.portsDialog(c)
-	m.controllerDialog(c)
-	m.dnsDialog(c)
-	m.uwpDialog(c)
+	m.portsDialog()
+	m.controllerDialog()
+	m.dnsDialog()
+	m.uwpDialog()
 }
 
 func cmpSlice[T any](s []T) []T {
@@ -1195,17 +1763,25 @@ func cmpSlice[T any](s []T) []T {
 	return s
 }
 
-func (m *mainUI) portsDialog(c *ui.Context) {
-	s, p, a := &m.settings, m.pal, m.a
+func (m *mainUI) portsDialog() {
+	s, a := m.settings.ensure(), m.a
 	type port struct {
-		key, label string
-		on         *bool
-		show       bool
+		key   string
+		label func() string
+		on    *ui.Signal[bool]
+		show  bool
 	}
-	ports := []port{{"mixed", locales.SettingsMixedPort(), nil, true}, {"socks", locales.SettingsSocksPort(), &s.clash.SocksEnabled, true},
-		{"http", locales.SettingsHttpPort(), &s.clash.HTTPEnabled, true}, {"redir", locales.SettingsRedirPort(), &s.clash.RedirEnabled, m.info.OS != "windows"},
-		{"tproxy", locales.SettingsTproxyPort(), &s.clash.TProxyEnabled, m.info.OS == "linux"}}
+	ports := []port{
+		{"mixed", locales.SettingsMixedPort, nil, true},
+		{"socks", locales.SettingsSocksPort, s.clashSocksOnSig, true},
+		{"http", locales.SettingsHttpPort, s.clashHttpOnSig, true},
+		{"redir", locales.SettingsRedirPort, s.clashRedirOnSig, m.info.OS != "windows"},
+		{"tproxy", locales.SettingsTproxyPort, s.clashTproxyOnSig, m.info.OS == "linux"},
+	}
 	check := func(key string) {
+		if s.ports == nil {
+			return
+		}
 		n, err := strconv.Atoi(strings.TrimSpace(s.ports[key]))
 		if err != nil {
 			return
@@ -1213,48 +1789,75 @@ func (m *mainUI) portsDialog(c *ui.Context) {
 		win := m.window()
 		go func() {
 			used := (Core{a}).PortInUse(n)
-			win.Update(func() { s.inUse[key] = used })
+			win.Update(func() {
+				if s.inUse == nil {
+					s.inUse = map[string]bool{}
+				}
+				s.inUse[key] = used
+				s.inUseVer.Update(incU64)
+			})
 		}()
 	}
-	m.dialogFrame(c, "ports", locales.SettingsPorts(), 480, func() {
-		m.rows(c, "ports", func() {
+	m.dialogFrame("ports", locales.SettingsPorts, 480, func() {
+		m.rows("ports", func() {
 			for _, pt := range ports {
+				pt := pt
 				if !pt.show {
 					continue
 				}
-				desc := ""
-				if s.inUse[pt.key] {
-					desc = locales.SettingsPortInUse()
-				}
-				ui.Row(c.Key(pt.key)).Padding(8, 14).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Column(c).Grow(1).Basis(0).Gap(2).Children(func() {
-						ui.Text(c, pt.label).FontWeight(550)
-						if desc != "" {
-							ui.Text(c, desc).FontSize(12).TextColor(p.Danger)
+				ui.Row().Key(pt.key).Style(style.Padding(8, 14), style.Gap(8), style.Align(style.Center)).Children(func() {
+					ui.Column().Style(style.Grow(1), style.Basis(0), style.Gap(2)).Children(func() {
+						ui.Text(pt.label).Style(style.FontWeight(550))
+						ui.Show(func() bool {
+							_ = s.inUseVer.Get()
+							return s.inUse[pt.key]
+						}, func() {
+							ui.Text(locales.SettingsPortInUse).Style(style.FontSize(12), style.TextColor(style.Palette.Danger))
+						})
+					})
+					valSig := ui.NewSignal(ui.Untrack(func() string { return s.ports[pt.key] }))
+					ui.Watch(func() string {
+						_ = s.portsVer.Get()
+						return s.ports[pt.key]
+					}, setVal(valSig))
+					ui.Watch(valSig.Get, func(v, _ string) {
+						if s.ports == nil {
+							s.ports = map[string]string{}
+						}
+						s.ports[pt.key] = v
+					})
+					in := ui.TextInput(valSig).OnSubmit(func() {
+						check(pt.key)
+					})
+					in.Key("port").Style(style.Width(90), style.FontFeatures("tnum"))
+					in.OnFocus(func(f bool) {
+						if !f {
+							check(pt.key)
 						}
 					})
-					v := s.ports[pt.key]
-					in := ui.TextInput(c.Key("port"), &v).Width(90).FontFeatures("tnum")
-					if v != s.ports[pt.key] {
+					m.iconButton("dice", icDices, locales.SettingsRandomPort).OnClick(func() {
+						v := strconv.Itoa(20000 + rand.IntN(40000))
+						if s.ports == nil {
+							s.ports = map[string]string{}
+						}
 						s.ports[pt.key] = v
-					}
-					if in.Submitted() || (!in.Focused() && in.Changed()) {
+						valSig.Set(v)
 						check(pt.key)
-					}
-					if m.iconButton(c, "dice", icDices, locales.SettingsRandomPort()).Clicked() {
-						s.ports[pt.key] = strconv.Itoa(20000 + rand.IntN(40000))
-						check(pt.key)
-					}
+					})
 					if pt.on != nil {
-						ui.Switch(c.Key("on"), pt.on)
+						ui.Switch(pt.on, "").Key("on").Label(pt.label)
 					} else {
-						ui.Box(c).Width(36)
+						ui.Box().Style(style.Width(36))
 					}
 				})
 			}
 		})
 	}, func() bool {
 		cl := s.clash
+		cl.SocksEnabled = s.clashSocksOnSig.Peek()
+		cl.HTTPEnabled = s.clashHttpOnSig.Peek()
+		cl.RedirEnabled = s.clashRedirOnSig.Peek()
+		cl.TProxyEnabled = s.clashTproxyOnSig.Peek()
 		set := func(key string, dst *int) {
 			if n, err := strconv.Atoi(strings.TrimSpace(s.ports[key])); err == nil && n > 0 && n < 65536 {
 				*dst = n
@@ -1271,129 +1874,189 @@ func (m *mainUI) portsDialog(c *ui.Context) {
 	})
 }
 
-func (m *mainUI) controllerDialog(c *ui.Context) {
-	s, p, a := &m.settings, m.pal, m.a
-	m.dialogFrame(c, "controller", locales.SettingsController(), 640, func() {
-		m.rows(c, "en", func() {
-			m.setting(c, "en", locales.SettingsControllerEnable(), locales.SettingsControllerDesc(), func() { ui.Switch(c.Key("sw"), &s.ctrl.Enabled) })
+func (m *mainUI) controllerDialog() {
+	s, a := m.settings.ensure(), m.a
+	m.dialogFrame("controller", locales.SettingsController, 640, func() {
+		m.rows("en", func() {
+			m.setting("en", locales.SettingsControllerEnable, locales.SettingsControllerDesc, func() {
+				ui.Switch(s.ctrlEnabledSig, "").Key("sw").Label(locales.SettingsControllerEnable)
+			})
 		})
-		ui.Row(c).Gap(12).Children(func() {
-			m.rowField(c, locales.SettingsAddress(), locales.SettingsAddressHint(), "", func() { ui.TextInput(c.Key("addr"), &s.ctrl.Address).Font("ui-monospace") })
-			m.rowField(c, locales.SettingsSecret(), "", "", func() {
-				ui.Row(c).Gap(6).Children(func() {
-					ui.TextInput(c.Key("secret"), &s.ctrl.Secret).Font("ui-monospace").Grow(1)
-					if m.iconButton(c, "dice", icDices, locales.SettingsRandomSecret()).Size(32, 32).Clicked() {
-						s.ctrl.Secret = (SettingsService{a}).RandomSecret()
-					}
+		ui.Row().Style(style.Gap(12)).Children(func() {
+			m.rowField(locales.SettingsAddress, locales.SettingsAddressHint, "", func() {
+				ui.TextInput(s.ctrlAddrSig).Key("addr").Style(style.Font("ui-monospace"))
+			})
+			m.rowField(locales.SettingsSecret, "", "", func() {
+				ui.Row().Style(style.Gap(6)).Children(func() {
+					ui.TextInput(s.ctrlSecretSig).Key("secret").Style(style.Font("ui-monospace"), style.Grow(1))
+					m.iconButton("dice", icDices, locales.SettingsRandomSecret).Style(style.Width(32), style.Height(32)).OnClick(func() {
+						sec := (SettingsService{a}).RandomSecret()
+						s.ctrl.Secret = sec
+						s.ctrlSecretSig.Set(sec)
+					})
 				})
 			})
 		})
-		m.field(c, locales.SettingsOrigins(), locales.SettingsOriginsHint(), "", func() {
-			ui.TextArea(c.Key("origins"), &s.origins).Font("ui-monospace").Height(64)
+		m.field(locales.SettingsOrigins, locales.SettingsOriginsHint, "", func() {
+			ui.TextArea(s.originsSig).Key("origins").Style(style.Font("ui-monospace"), style.Height(64))
 		})
-		m.rows(c, "pn", func() {
-			m.setting(c, "pn", locales.SettingsPrivateNetwork(), locales.SettingsPrivateNetworkDesc(), func() { ui.Switch(c.Key("sw"), &s.ctrl.AllowPrivateNetwork) })
+		m.rows("pn", func() {
+			m.setting("pn", locales.SettingsPrivateNetwork, locales.SettingsPrivateNetworkDesc, func() {
+				ui.Switch(s.ctrlPrivSig, "").Key("sw").Label(locales.SettingsPrivateNetwork)
+			})
 		})
-		ui.Text(c, locales.SettingsWebUis()).FontSize(12).FontWeight(600).TextColor(p.TextMuted)
-		m.rows(c, "uis", func() {
-			for i, u := range s.uis {
-				ui.Row(c.Key(i)).Padding(8, 14).Gap(6).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, u).FontSize(12).Font("ui-monospace").SingleLine().TruncateMiddle().Grow(1).Basis(0)
-					if m.iconButton(c, "open", icExternalLink, locales.CommonOpen()).Disabled(!m.st.Clash.Controller.Enabled).Clicked() {
-						tmpl := u
-						m.run(locales.CommonFailed(), func() error { return Core{a}.OpenWebUI(tmpl) }, nil)
-					}
-					if m.iconButton(c, "del", icTrash2, locales.CommonDelete()).Clicked() {
-						s.uis = slices.Delete(slices.Clone(s.uis), i, i+1)
-					}
-				})
-			}
-			ui.Row(c.Key("new")).Padding(8, 14).Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.TextInput(c.Key("url"), &s.newUI).Placeholder("https://…?hostname=%host&port=%port&secret=%secret").Font("ui-monospace").Grow(1)
-				ok := strings.HasPrefix(s.newUI, "http://") || strings.HasPrefix(s.newUI, "https://")
-				if m.button(c, "add", locales.CommonAdd(), icPlus, "").Disabled(!ok).Clicked() {
-					s.uis, s.newUI = append(s.uis, s.newUI), ""
+		ui.Text(locales.SettingsWebUis).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(style.Palette.TextMuted))
+		m.rows("uis", func() {
+			ui.Dynamic(func() {
+				for i, u := range s.uisSig.Get() {
+					i, u := i, u
+					ui.Row().Key(i).Style(style.Padding(8, 14), style.Gap(6), style.Align(style.Center)).Children(func() {
+						ui.Text(u).Style(style.FontSize(12), style.Font("ui-monospace"), style.SingleLine(true), style.Grow(1), style.Basis(0)).TruncateMiddle()
+						m.iconButton("open", icExternalLink, locales.CommonOpen).Disabled(func() bool { return !m.settingsRead().Clash.Controller.Enabled }).OnClick(func() {
+							m.run(locales.CommonFailed(), func() error { return Core{a}.OpenWebUI(u) }, nil)
+						})
+						m.iconButton("del", icTrash2, locales.CommonDelete).OnClick(func() {
+							next := slices.Delete(slices.Clone(s.uisSig.Peek()), i, i+1)
+							s.uis = next
+							s.uisSig.Set(next)
+						})
+					})
 				}
+			})
+			ui.Row().Key("new").Style(style.Padding(8, 14), style.Gap(6), style.Align(style.Center)).Children(func() {
+				ui.TextInput(s.newUISig).Placeholder("https://…?hostname=%host&port=%port&secret=%secret").Key("url").Style(style.Font("ui-monospace"), style.Grow(1))
+				okFn := func() bool {
+					u := s.newUISig.Get()
+					return strings.HasPrefix(u, "http://") || strings.HasPrefix(u, "https://")
+				}
+				m.button("add", locales.CommonAdd, icPlus, "").Disabled(func() bool { return !okFn() }).OnClick(func() {
+					next := append(slices.Clone(s.uisSig.Peek()), s.newUISig.Peek())
+					s.uis, s.newUI = next, ""
+					s.uisSig.Set(next)
+					s.newUISig.Set("")
+				})
 			})
 		})
 	}, func() bool {
 		ctrl := s.ctrl
-		ctrl.AllowOrigins = strings.Fields(s.origins)
+		ctrl.Enabled = s.ctrlEnabledSig.Peek()
+		ctrl.Address = s.ctrlAddrSig.Peek()
+		ctrl.Secret = s.ctrlSecretSig.Peek()
+		ctrl.AllowPrivateNetwork = s.ctrlPrivSig.Peek()
+		ctrl.AllowOrigins = strings.Fields(s.originsSig.Peek())
+		s.uis = s.uisSig.Peek()
 		m.patch(map[string]any{"clash": map[string]any{"controller": ctrl}, "webUis": s.uis})
 		return true
 	})
 }
 
-func (m *mainUI) dnsDialog(c *ui.Context) {
-	s, p := &m.settings, m.pal
-	if s.dns == nil {
-		return
-	}
-	m.dialogFrame(c, "dns", locales.SettingsDnsOverride(), 860, func() {
-		m.banner(c, "warning", locales.SettingsDnsWarn(), func() {
-			if m.button(c, "reset", locales.SettingsResetDefault(), nil, "ghost").Clicked() {
+func (m *mainUI) dnsDialog() {
+	s := m.settings.ensure()
+	m.dialogFrame("dns", locales.SettingsDnsOverride, 860, func() {
+		if s.dns == nil {
+			return
+		}
+		m.banner("warning", locales.SettingsDnsWarn, func() {
+			m.button("reset", locales.SettingsResetDefault, nil, "ghost").OnClick(func() {
 				s.dns.Buffer.Set(config.Defaults().DNS.Config)
-			}
+			})
 		})
-		ui.Column(c).Height(420).Radius(8).Border(1, p.Border).Clip().Children(func() { editor.View(c.Key("ed"), s.dns).Grow(1).FillWidth() })
+		ui.Column().Style(style.Height(420), style.Radius(8), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Overflow(style.Clip)).Children(func() {
+			editor.View(s.dns).Key("ed").Style(style.Grow(1), style.Width(style.Fill))
+		})
 	}, func() bool {
-		m.set("dns.config", s.dns.Buffer.String())
+		if s.dns != nil {
+			m.set("dns.config", s.dns.Buffer.String())
+		}
 		return true
 	})
 }
 
 // uwpDialog chooses which Microsoft Store apps may reach the proxy on the
 // loopback, as Clash Verge's loopback tool does: all, none, or some.
-func (m *mainUI) uwpDialog(c *ui.Context) {
-	s, p, a := &m.settings, m.pal, m.a
-	q := strings.ToLower(strings.TrimSpace(s.uwpQ))
-	var shown []uwp.StoreApp
-	for _, ap := range s.uwpApps {
-		if q == "" || strings.Contains(strings.ToLower(ap.DisplayName), q) || strings.Contains(strings.ToLower(ap.Name), q) {
-			shown = append(shown, ap)
-		}
-	}
-	allOn := len(shown) > 0 && !slices.ContainsFunc(shown, func(ap uwp.StoreApp) bool { return !s.uwpOn[ap.SID] })
-	m.dialogFrame(c, "uwp", locales.SettingsUwp(), 520, func() {
-		ui.Text(c, locales.SettingsUwpHint()).FontSize(12.5).TextColor(p.TextMuted).Wrap()
-		ui.Row(c).Gap(8).Children(func() {
-			ui.SearchField(c.Key("q"), &s.uwpQ).Placeholder(locales.CommonSearch()).Grow(1)
-			label := locales.SettingsUwpAll()
-			if allOn {
-				label = locales.SettingsUwpNone()
+func (m *mainUI) uwpDialog() {
+	s, a := m.settings.ensure(), m.a
+	shownFn := func() []uwp.StoreApp {
+		q := strings.ToLower(strings.TrimSpace(s.uwpQSig.Get()))
+		var shown []uwp.StoreApp
+		for _, ap := range s.uwpAppsSig.Get() {
+			if q == "" || strings.Contains(strings.ToLower(ap.DisplayName), q) || strings.Contains(strings.ToLower(ap.Name), q) {
+				shown = append(shown, ap)
 			}
-			if m.button(c, "all", label, nil, "").Disabled(len(shown) == 0).Clicked() {
-				for _, ap := range shown {
+		}
+		return shown
+	}
+	allOnFn := func() bool {
+		_ = s.uwpVer.Get()
+		shown := shownFn()
+		return len(shown) > 0 && !slices.ContainsFunc(shown, func(ap uwp.StoreApp) bool { return !s.uwpOn[ap.SID] })
+	}
+	m.dialogFrame("uwp", locales.SettingsUwp, 520, func() {
+		ui.Text(locales.SettingsUwpHint).Style(style.FontSize(12.5), style.TextColor(style.Palette.TextMuted))
+		ui.Row().Style(style.Gap(8)).Children(func() {
+			ui.SearchField(s.uwpQSig).Placeholder(locales.CommonSearch).Key("q").Style(style.Grow(1))
+			labelFn := func() string {
+				if allOnFn() {
+					return locales.SettingsUwpNone()
+				}
+				return locales.SettingsUwpAll()
+			}
+			m.button("all", labelFn, nil, "").Disabled(func() bool { return len(shownFn()) == 0 }).OnClick(func() {
+				allOn := ui.Untrack(allOnFn)
+				for _, ap := range ui.Untrack(shownFn) {
 					s.uwpOn[ap.SID] = !allOn
 				}
+				s.uwpVer.Update(incU64)
+			})
+		})
+		stateFn := func() string {
+			if s.uwpErrSig.Get() != "" {
+				return "err"
+			}
+			if s.uwpAppsSig.Get() == nil {
+				return "loading"
+			}
+			if len(shownFn()) == 0 {
+				return "empty"
+			}
+			return "list"
+		}
+		ui.DynamicOn(stateFn, func(st string) {
+			switch st {
+			case "err":
+				m.banner("danger", s.uwpErrSig, nil)
+			case "loading":
+				ui.Spinner()
+			case "empty":
+				m.empty(locales.SettingsUwpEmpty, nil)
+			default:
+				ui.Column().Style(style.Gap(2)).Children(func() {
+					ui.For(shownFn, func(ap uwp.StoreApp) string { return ap.SID }, func(ap uwp.StoreApp) {
+						cb := ui.NewSignal(ui.Untrack(func() bool { return s.uwpOn[ap.SID] }))
+						ui.Watch(func() bool {
+							_ = s.uwpVer.Get()
+							return s.uwpOn[ap.SID]
+						}, setVal(cb))
+						ui.Checkbox(cb, ap.DisplayName).Key(ap.SID).OnChange(func() {
+							s.uwpOn[ap.SID] = cb.Peek()
+							s.uwpVer.Update(incU64)
+						})
+					})
+				})
 			}
 		})
-		switch {
-		case s.uwpErr != "":
-			m.banner(c, "danger", s.uwpErr, nil)
-		case s.uwpApps == nil:
-			ui.Spinner(c)
-		case len(shown) == 0:
-			m.empty(c, locales.SettingsUwpEmpty(), nil)
-		default:
-			ui.Column(c).Gap(2).Children(func() {
-				for _, ap := range shown {
-					on := s.uwpOn[ap.SID]
-					if ui.Checkbox(c.Key(ap.SID), &on, ap.DisplayName).Changed() {
-						s.uwpOn[ap.SID] = on
+		ui.Show(func() bool { return s.uwpAppsSig.Get() != nil }, func() {
+			ui.Text(func() string {
+				_ = s.uwpVer.Get()
+				n := 0
+				for _, on := range s.uwpOn {
+					if on {
+						n++
 					}
 				}
-			})
-		}
-		if s.uwpApps != nil {
-			n := 0
-			for _, on := range s.uwpOn {
-				if on {
-					n++
-				}
-			}
-			ui.Text(c, locales.SettingsUwpCount(fmt.Sprint(n), fmt.Sprint(len(s.uwpApps)))).FontSize(12).TextColor(p.TextMuted)
-		}
+				return locales.SettingsUwpCount(fmt.Sprint(n), fmt.Sprint(len(s.uwpAppsSig.Get())))
+			}).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+		})
 	}, func() bool {
 		var sids []string
 		for sid, on := range s.uwpOn {
@@ -1403,7 +2066,7 @@ func (m *mainUI) uwpDialog(c *ui.Context) {
 		}
 		m.run(locales.CommonFailed(), func() error { return System{a}.SetUWPLoopback(context.Background(), sids) }, func(err error) {
 			if err == nil {
-				m.notices = append(m.notices, Notice{Level: "success", Message: locales.SettingsUwpDone()})
+				m.notice(Notice{Level: "success", Message: locales.SettingsUwpDone()})
 			}
 		})
 		return true
@@ -1412,37 +2075,83 @@ func (m *mainUI) uwpDialog(c *ui.Context) {
 
 // chainsEditor lists the proxy chains, each with its switch, what it
 // matches and what it goes through, and the way to add one.
-func (m *mainUI) chainsEditor(c *ui.Context) {
-	chains := m.st.ProxyChains
+func (m *mainUI) chainsEditor() {
 	save := func(next []config.ProxyChain) { m.set("proxyChains", next) }
-	for i := range chains {
-		ch := chains[i]
-		ui.Row(c.Key(i)).Padding(8, 14).Gap(8).AlignItems(ui.Center).Children(func() {
-			on := ch.Enabled
-			if ui.Switch(c.Key("on"), &on).Changed() {
-				next := slices.Clone(chains)
-				next[i].Enabled = on
-				save(next)
-			}
-			match, through := ch.Match, ch.Through
-			in1 := ui.TextInput(c.Key("match"), &match).Placeholder(locales.SettingsChainMatch()).Grow(1)
-			in2 := ui.TextInput(c.Key("through"), &through).Placeholder(locales.SettingsChainThrough()).Width(190)
-			if match != ch.Match || through != ch.Through {
-				next := slices.Clone(chains)
-				next[i].Match, next[i].Through = match, through
-				m.st.ProxyChains = next
-				if !in1.Focused() && !in2.Focused() || in1.Submitted() || in2.Submitted() {
-					save(next)
+	chainCount := func() int { return len(m.settingsRead().ProxyChains) }
+	ui.DynamicOn(chainCount, func(n int) {
+		for i := range n {
+			i := i
+			chainFn := func() config.ProxyChain {
+				chs := m.settingsRead().ProxyChains
+				if i >= len(chs) {
+					return config.ProxyChain{}
 				}
+				return chs[i]
 			}
-			if m.iconButton(c, "del", icTrash2, locales.CommonDelete()).Clicked() {
-				save(slices.Delete(slices.Clone(chains), i, i+1))
-			}
-		})
-	}
-	m.setting(c, "add", locales.SettingsChainDesc(), "", func() {
-		if m.button(c, "add", locales.SettingsChainAdd(), icPlus, "ghost").Clicked() {
-			save(append(slices.Clone(chains), config.ProxyChain{Enabled: true}))
+			ui.Row().Key(i).Style(style.Padding(8, 14), style.Gap(8), style.Align(style.Center)).Children(func() {
+				sw := ui.NewSignal(ui.Untrack(func() bool { return chainFn().Enabled }))
+				ui.Watch(func() bool { return chainFn().Enabled }, setVal(sw))
+				ui.Switch(sw, "").Key("on").Label(locales.SettingsChain).OnChange(func() {
+					cur := m.settingsRead().ProxyChains
+					if i < len(cur) {
+						next := slices.Clone(cur)
+						next[i].Enabled = sw.Peek()
+						save(next)
+					}
+				})
+				match := ui.NewSignal(ui.Untrack(func() string { return chainFn().Match }))
+				through := ui.NewSignal(ui.Untrack(func() string { return chainFn().Through }))
+				foc1, foc2 := false, false
+				ui.Watch(func() string { return chainFn().Match }, func(v, _ string) {
+					if !foc1 {
+						match.Set(v)
+					}
+				})
+				ui.Watch(func() string { return chainFn().Through }, func(v, _ string) {
+					if !foc2 {
+						through.Set(v)
+					}
+				})
+				commit := func() {
+					cur := m.settingsRead().ProxyChains
+					if i >= len(cur) {
+						return
+					}
+					mv, tv := match.Peek(), through.Peek()
+					if mv != cur[i].Match || tv != cur[i].Through {
+						next := slices.Clone(cur)
+						next[i].Match, next[i].Through = mv, tv
+						save(next)
+					}
+				}
+				in1 := ui.TextInput(match).Placeholder(locales.SettingsChainMatch).OnSubmit(commit)
+				in2 := ui.TextInput(through).Placeholder(locales.SettingsChainThrough).OnSubmit(commit)
+				in1.Key("match").Style(style.Grow(1))
+				in2.Key("through").Style(style.Width(190))
+				in1.OnFocus(func(f bool) {
+					foc1 = f
+					if !foc1 && !foc2 {
+						commit()
+					}
+				})
+				in2.OnFocus(func(f bool) {
+					foc2 = f
+					if !foc1 && !foc2 {
+						commit()
+					}
+				})
+				m.iconButton("del", icTrash2, locales.CommonDelete).OnClick(func() {
+					cur := m.settingsRead().ProxyChains
+					if i < len(cur) {
+						save(slices.Delete(slices.Clone(cur), i, i+1))
+					}
+				})
+			})
 		}
+	})
+	m.setting("add", locales.SettingsChainDesc, "", func() {
+		m.button("add", locales.SettingsChainAdd, icPlus, "ghost").OnClick(func() {
+			save(append(slices.Clone(m.settingsRead().ProxyChains), config.ProxyChain{Enabled: true}))
+		})
 	})
 }

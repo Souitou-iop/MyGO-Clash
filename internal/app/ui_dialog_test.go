@@ -1,19 +1,21 @@
 package app
 
 import (
-	"fmt"
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/mygo-clash/mygo-clash/internal/app/locales"
 )
 
-func dialogTester(m *mainUI, build func(c *ui.Context)) *ui.Tester {
-	view := func(c *ui.Context) {
+func dialogTester(m *mainUI, build func()) *ui.Tester {
+	view := func() {
 		m.frame++
 		m.pal = mainPalette(false, false, "", "")
-		ui.Column(c).Fill().Children(func() { build(c) })
+		m.ensure()
+		m.palSig.Set(m.pal)
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() { build() })
 	}
 	tt := ui.NewTester(view, 1000, 800)
 	tt.Frame()
@@ -26,11 +28,12 @@ func dialogTester(m *mainUI, build func(c *ui.Context)) *ui.Tester {
 func TestSettingsDialogShowsItsBody(t *testing.T) {
 	for _, lines := range []int{2, 40} {
 		m := &mainUI{}
-		m.settings.dialog = "x"
-		tt := dialogTester(m, func(c *ui.Context) {
-			m.dialogFrame(c, "x", "TitleText", 480, func() {
+		m.ensure()
+		m.settings.openDlg("x")
+		tt := dialogTester(m, func() {
+			m.dialogFrame("x", "TitleText", 480, func() {
 				for i := 0; i < lines; i++ {
-					ui.Text(c, fmt.Sprintf("Body%02d", i)).Height(30)
+					ui.Textf("Body%02d", i).Style(s.Height(30))
 				}
 			}, func() bool { return true })
 		})
@@ -49,12 +52,13 @@ func TestSettingsDialogShowsItsBody(t *testing.T) {
 // the next one starts below them, not on top of them.
 func TestFieldInColumnKeepsItsHeight(t *testing.T) {
 	m := &mainUI{}
-	m.settings.dialog = "x"
-	tt := dialogTester(m, func(c *ui.Context) {
-		m.dialogFrame(c, "x", "TitleText", 480, func() {
-			m.field(c, "FieldA", "hintA", "", func() { ui.TextInput(c.Key("a"), new(string)) })
-			m.field(c, "FieldB", "hintB", "", func() { ui.TextArea(c.Key("b"), new(string)).Height(64) })
-			m.field(c, "FieldC", "", "", func() { ui.TextInput(c.Key("c"), new(string)) })
+	m.ensure()
+	m.settings.openDlg("x")
+	tt := dialogTester(m, func() {
+		m.dialogFrame("x", "TitleText", 480, func() {
+			m.field("FieldA", "hintA", "", func() { ui.TextInput(ui.NewSignal("")).Key("a") })
+			m.field("FieldB", "hintB", "", func() { ui.TextArea(ui.NewSignal("")).Key("b").Style(s.Height(64)) })
+			m.field("FieldC", "", "", func() { ui.TextInput(ui.NewSignal("")).Key("c") })
 		}, func() bool { return true })
 	})
 	a, _ := tt.Find("FieldA")
@@ -71,9 +75,13 @@ func TestFieldInColumnKeepsItsHeight(t *testing.T) {
 // has its area, and User-Agent starts below it, not under its text.
 func TestProfileDialogAreaHoldsTheLink(t *testing.T) {
 	m := &mainUI{}
-	m.profs.dialog, m.profs.dlgUID, m.profs.dlgType = true, "x", 0
-	m.profs.dlgURL = "https://example.com/api/v1/client/subscribe?token=7c85e4a316de33ed6fe8575836e9f1b2c3d4e5f6&flag=clash.meta&udp=true&tfo=false&expand=true&scv=true"
-	m.profs.dlgIntvl, m.profs.dlgTO = "0", "60"
+	m.ensure()
+	m.profs.dialog.Set(true)
+	m.profs.dlgUID.Set("x")
+	m.profs.dlgType.Set(0)
+	m.profs.dlgURL.Set("https://example.com/api/v1/client/subscribe?token=7c85e4a316de33ed6fe8575836e9f1b2c3d4e5f6&flag=clash.meta&udp=true&tfo=false&expand=true&scv=true")
+	m.profs.dlgIntvl.Set("0")
+	m.profs.dlgTO.Set("60")
 	tt := dialogTester(m, m.profileDialog)
 	url, _ := tt.Find(locales.ProfilesUrl())
 	ua, _ := tt.Find(locales.ProfilesUserAgent())

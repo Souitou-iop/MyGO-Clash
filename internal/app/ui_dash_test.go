@@ -1,6 +1,22 @@
 package app
 
-import "testing"
+import (
+	"context"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+	"github.com/mygo-clash/mygo-clash/internal/app/locales"
+	"github.com/mygo-clash/mygo-clash/internal/cloudsync"
+	"github.com/mygo-clash/mygo-clash/internal/config"
+	"github.com/mygo-clash/mygo-clash/internal/coreapi"
+	"github.com/mygo-clash/mygo-clash/internal/coremgr"
+	"github.com/mygo-clash/mygo-clash/internal/paths"
+	"github.com/mygo-clash/mygo-clash/internal/tools"
+	"github.com/mygo-clash/mygo-clash/internal/usage"
+)
 
 func TestFlagOf(t *testing.T) {
 	tests := []struct{ name, want string }{
@@ -38,5 +54,71 @@ func TestFlagOf(t *testing.T) {
 		if got := flagOf(c.name); got != c.want {
 			t.Errorf("flagOf(%q) = %q, want %q", c.name, got, c.want)
 		}
+	}
+}
+
+func TestHomeCardsLayoutAndGlideOnResize(t *testing.T) {
+	store, err := config.Load(filepath.Join(t.TempDir(), "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	a := &App{
+		ctx:      ctx,
+		dirs:     paths.Dirs{Data: t.TempDir()},
+		settings: store,
+		logs:     newLogRing(100),
+		usage:    usage.Open(filepath.Join(t.TempDir(), "usage.json")),
+		syncer:   &syncer{state: &cloudsync.State{DeviceID: "test"}},
+	}
+	a.syncer.a = a
+
+	m := &mainUI{a: a, page: "home"}
+	m.st = config.Defaults()
+	m.st.Theme = "light"
+	m.state.Core.Status = coremgr.StatusStopped
+	m.home.ipFor = m.runtime + 1
+	m.home.sitesTested = true
+	m.home.sites = tools.ConnectivitySites[:6]
+	m.ts = coreapi.TailscaleStatus{Source: "off", Peers: []coreapi.TailscalePeer{}}
+	m.tsPage.edited, m.tsPage.sysMode, m.tsPage.groupsAt = true, "off", m.runtime+1
+
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		m.frame++
+		m.pal = mainPalette(false, false, "", "")
+		m.ensure()
+		c.SetTheme(m.pal.Theme)
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(0, 22)).Children(func() {
+			m.homeCards()
+		})
+	}, 1000, 800)
+	tt.Frame()
+	tt.Advance(500 * time.Millisecond)
+
+	rProf, ok1 := tt.Find(locales.HomeProfile())
+	rIP, ok2 := tt.Find(locales.HomeCardIp())
+	rTS, ok3 := tt.Find("Tailscale")
+	if !ok1 || !ok2 || !ok3 {
+		t.Fatalf("missing home card labels: %v %v %v", ok1, ok2, ok3)
+	}
+	if !(rProf.X < rIP.X && rIP.X < rTS.X) || abs32(rProf.Y-rTS.Y) > 10 {
+		t.Fatalf("expected 3 cards on first row at 1000px, got profile=%v ip=%v tailscale=%v", rProf, rIP, rTS)
+	}
+
+	// Simulate continuous resize across the 820px breakpoint (3 cols -> 2 cols).
+	tt.Resize(680, 800)
+	tt.Resize(670, 800)
+	tt.Advance(100 * time.Millisecond)
+	midTS, _ := tt.Find("Tailscale")
+	tt.Advance(500 * time.Millisecond)
+	endTS, _ := tt.Find("Tailscale")
+
+	if !(endTS.Y > rTS.Y+30 && endTS.X < rTS.X-30) {
+		t.Fatalf("Tailscale did not wrap to row 2 at 670px: start=%v end=%v", rTS, endTS)
+	}
+	if !(midTS.Y > rTS.Y+1 && midTS.Y < endTS.Y-1) || !(midTS.X < rTS.X-1 && midTS.X > endTS.X+1) {
+		t.Fatalf("Tailscale jumped instead of gliding on resize: start=%v mid=%v end=%v", rTS, midTS, endTS)
 	}
 }

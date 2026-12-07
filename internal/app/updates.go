@@ -345,7 +345,7 @@ func (c *updateChecker) changed() {
 	st := c.state()
 	_ = UpdateEvent.Broadcast(st)
 	if win := c.a.main.window(); win != nil {
-		win.Update(func() { c.a.main.upd = &st })
+		win.Update(func() { c.a.main.setUpd(&st) })
 	}
 }
 

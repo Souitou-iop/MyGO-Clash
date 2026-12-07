@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"image/png"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
@@ -43,6 +44,7 @@ func TestTrayExpectHoldsDuringInFlightApply(t *testing.T) {
 			return nil
 		},
 	}
+	defer tr.waitPaint()
 
 	offPNG := art.Tray(trayPx(), art.Off, template)
 	sysPNG := art.Tray(trayPx(), art.SystemProxy, template)
@@ -141,6 +143,7 @@ func TestTrayPaintCoalescesAndSerializes(t *testing.T) {
 			return nil
 		},
 	}
+	defer tr.waitPaint()
 
 	// First transition starts painting and blocks in setIcon.
 	tr.expectSwitch(true, false)
@@ -195,6 +198,7 @@ func TestTraySpeedNoZeroFlashOnStartup(t *testing.T) {
 	tr := &trayUI{
 		a:            a,
 		variant:      art.Off,
+		osName:       "darwin",
 		primeDelay:   25 * time.Millisecond,
 		samplePeriod: 500 * time.Millisecond,
 		nowFn:        func() time.Time { return time.Unix(0, nowNs.Load()) },
@@ -215,11 +219,14 @@ func TestTraySpeedNoZeroFlashOnStartup(t *testing.T) {
 		},
 	}
 
-	tr.speed(true)
-	defer tr.speed(false)
-
 	wantZero := speedIcon(art.Tray(trayPx(), art.Off, template), 0, 0, true)
 	wantReal := speedIcon(art.Tray(trayPx(), art.Off, template), 100_000, 300_000, true)
+
+	tr.speed(true)
+	defer func() {
+		tr.speed(false)
+		tr.waitPaint()
+	}()
 
 	waitUntil(t, time.Second, func() bool {
 		mu.Lock()
@@ -243,6 +250,7 @@ func TestTraySpeedSmoothToggleTransition(t *testing.T) {
 	tr := &trayUI{
 		a:           a,
 		variant:     art.Off,
+		osName:      "darwin",
 		speedOn:     true,
 		speedPrimed: true,
 		nowFn:       func() time.Time { return now },
@@ -468,5 +476,90 @@ func TestSetSystemProxyRetriesAfterError(t *testing.T) {
 	}
 	if calls.Load() != 2 {
 		t.Fatalf("expected 2 setSysProxy attempts, got %d", calls.Load())
+	}
+}
+
+func TestTraySpeedDisabledOutsideDarwin(t *testing.T) {
+	for _, goos := range []string{"windows", "linux"} {
+		t.Run(goos, func(t *testing.T) {
+			a := &App{}
+			a.traffic = newHub(func(ctx context.Context, emit func(coreapi.Traffic)) error {
+				<-ctx.Done()
+				return ctx.Err()
+			})
+
+			var mu sync.Mutex
+			var painted [][]byte
+			tr := &trayUI{
+				a:            a,
+				variant:      art.Off,
+				osName:       goos,
+				primeDelay:   10 * time.Millisecond,
+				samplePeriod: 50 * time.Millisecond,
+				countersFn: func() (map[string]ifBytes, error) {
+					return map[string]ifBytes{"eth0": {in: 2048, out: 1024}}, nil
+				},
+				setIcon: func(b []byte, _ bool) error {
+					mu.Lock()
+					painted = append(painted, b)
+					mu.Unlock()
+					return nil
+				},
+			}
+			defer tr.waitPaint()
+
+			// Even with Tray.ShowSpeed=true synced from macOS and a non-nil setIcon,
+			// non-darwin must never activate tray speed or paint wide speedIcon PNGs.
+			tr.speed(true)
+			time.Sleep(30 * time.Millisecond)
+			tr.mu.Lock()
+			speedOn, speedStop := tr.speedOn, tr.speedStop
+			tr.mu.Unlock()
+			if speedOn || speedStop != nil {
+				t.Fatalf("%s activated tray speed despite non-darwin guard", goos)
+			}
+
+			tr.expectSwitch(true, false)
+			waitUntil(t, time.Second, func() bool {
+				mu.Lock()
+				defer mu.Unlock()
+				return len(painted) == 1
+			}, "square icon paint")
+
+			wantSys := art.Tray(trayPx(), art.SystemProxy, template)
+			mu.Lock()
+			got := painted[0]
+			mu.Unlock()
+			if !bytes.Equal(got, wantSys) {
+				t.Fatalf("%s painted unexpected icon bytes (len=%d, want=%d)", goos, len(got), len(wantSys))
+			}
+			cfg, err := png.DecodeConfig(bytes.NewReader(got))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.Width != cfg.Height {
+				t.Fatalf("%s painted non-square tray icon %dx%d", goos, cfg.Width, cfg.Height)
+			}
+
+			// Even if speed state were set directly, paintLoop must still skip speedIcon.
+			tr.mu.Lock()
+			tr.speedOn, tr.speedPrimed = true, true
+			tr.up, tr.down = 100_000, 300_000
+			tr.mu.Unlock()
+			tr.refreshSpeed()
+			tr.expectSwitch(false, true)
+			waitUntil(t, time.Second, func() bool {
+				mu.Lock()
+				defer mu.Unlock()
+				return len(painted) == 2
+			}, "square TUN icon paint")
+			wantTun := art.Tray(trayPx(), art.Tun, template)
+			mu.Lock()
+			gotTun := painted[1]
+			mu.Unlock()
+			if !bytes.Equal(gotTun, wantTun) {
+				t.Fatalf("%s composited speedIcon onto TUN icon", goos)
+			}
+		})
 	}
 }
