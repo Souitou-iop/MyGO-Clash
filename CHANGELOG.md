@@ -2,6 +2,21 @@
 
 The section of each version is what the app's update window shows.
 
+## 1.2.0
+
+小版本：升级内置 MyGo 框架至 1.0.0-beta.4，界面全面切换为信号驱动与细粒度更新，修复 Windows 托盘图标异常并恢复窗口缩放与连通性测试动画。/ A small release: updates the built-in MyGo framework to 1.0.0-beta.4 with signal-driven UI updates, fixes the Windows tray icon corruption, and restores window-resize and connectivity animations.
+
+### 🐛 修复 / Fixes
+
+- 修复 Windows（及 Linux）任务栏托盘误启用 macOS 网速宽图导致图标被压扁、显示黑色模糊字符的问题，托盘实时网速现在严格仅在 macOS 生效 / Fixes Windows (and Linux) tray icons mistakenly rendering the macOS wide speed bitmap into a square tray slot; live tray speed now stays strictly macOS-only
+- 恢复窗口拖拽跨断点缩放时的卡片平滑滑动过渡，并修复连通性页面“常用”网格偶发不显示以及“服务解锁”图标行不随宽度收敛的问题 / Restores smooth card gliding across window-resize breakpoints, and fixes the Connectivity “Favorites” grid failing to appear and service-unlock icon rows failing to adapt to width
+- 修复连通性测速等待脉冲、结果条从底线回弹出现的动画及完成后的计数刷新，避免测速过程中整块列表重造闪烁 / Fixes connectivity test waiting pulses, result bar grow-in animations and completion refreshes, avoiding full-list rebuilds during checks
+- 修复下拉框与弹出菜单关闭时内部选项提前消失及勾选聚焦时的对比度问题；将托盘网速文字绘制调度回主线程并串行化，避免与窗口帧绘制竞争 / Fixes dropdown and popup menu options vanishing before close transitions finish and checked-focus text contrast; serializes tray speed rendering on the main thread so it no longer races with window frames
+
+### 🔧 其他 / Other
+
+- 底层 MyGo UI 框架由 `0.11.1` 升级至 `1.0.0-beta.4`，主窗口、快捷面板及多语言访问器全面迁移至信号绑定与链式样式，并补充全视图响应式不变量测试 / Upgrades the underlying MyGo UI framework from `0.11.1` to `1.0.0-beta.4`, migrating the main window, quick panel and locale accessors to signal-driven bindings and adding view-level reactivity checks
+
 ## 1.1.1
 
 小修复：菜单栏快捷面板的系统代理与 TUN 开关即时响应，图标不再重复闪烁，菜单栏网速在启动和切换代理时不再瞬间归零。/ A bugfix release: the menu bar panel's system proxy and TUN switches respond immediately, the tray icon no longer flickers, and the menu bar rate no longer drops to zero on startup or proxy changes.
