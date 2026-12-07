@@ -1294,7 +1294,6 @@ func (m *mainUI) syncSetupDialog() {
 					ui.Column().Key(step).Style(
 						style.Gap(12),
 						style.Enter(style.X(16*dir), style.Opacity(0)),
-						style.Exit(style.X(-16*dir), style.Opacity(0)),
 						ui.Animate(&ui.Transition{Position: true, Size: true, Colors: true, Shadow: true, Pose: true, Opacity: true, Animation: ui.Animation{Duration: 240 * time.Millisecond, Ease: easeStd}}),
 					).Children(func() {
 						if step == 1 {

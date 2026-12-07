@@ -200,3 +200,108 @@ func TestFavoriteGridShowsCards(t *testing.T) {
 		t.Fatalf("expected favorite site cards to show, texts=%q", tt.Texts())
 	}
 }
+
+func TestFlipGridNoHorizontalOverlapAndInterpolatesWidth(t *testing.T) {
+	m := &mainUI{}
+	items := []int{0, 1, 2, 3, 4, 5}
+	tt := ui.NewTester(func() {
+		m.frame++
+		m.pal = mainPalette(false, false, "", "")
+		m.ensure()
+		ui.Current().SetTheme(m.pal.Theme)
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			flipGrid(m, "profiles-sim", 12, func(w float32) int {
+				if w < 760 {
+					return 2
+				}
+				return 3
+			}, gridReflowOut, items, func(i int) int { return i }, func(i int, box ui.Element) {
+				box.Style(style.Height(80), style.Background(m.cCard)).Label(fmt.Sprintf("card-%d", i))
+			})
+		})
+	}, 900, 600)
+	tt.Frame()
+	tt.Advance(500 * time.Millisecond)
+
+	start0, ok0 := tt.Find("card-0")
+	start1, ok1 := tt.Find("card-1")
+	if !ok0 || !ok1 {
+		t.Fatalf("missing initial cards: ok0=%v ok1=%v", ok0, ok1)
+	}
+	if start1.X < start0.X+start0.W+10 {
+		t.Fatalf("unexpected initial gap: c0=%v c1=%v", start0, start1)
+	}
+
+	// Shrink across 3 -> 2 columns: cards 0 and 1 stay on row 0 and must widen
+	// together without overlapping horizontally on any intermediate frame.
+	tt.Resize(740, 600)
+	tt.Resize(732, 600)
+	var sawMidShrink bool
+	for _, dt := range []time.Duration{40 * time.Millisecond, 60 * time.Millisecond, 60 * time.Millisecond, 80 * time.Millisecond} {
+		tt.Advance(dt)
+		c0, _ := tt.Find("card-0")
+		c1, _ := tt.Find("card-1")
+		if c1.X < c0.X+c0.W+8 {
+			t.Fatalf("cards 0 and 1 overlapped during 3->2 resize: c0=%v c1=%v", c0, c1)
+		}
+		if c0.W > start0.W+4 && c0.W < 355 {
+			sawMidShrink = true
+		}
+	}
+	tt.Advance(400 * time.Millisecond)
+	end0, _ := tt.Find("card-0")
+	end1, _ := tt.Find("card-1")
+	if !sawMidShrink {
+		t.Fatalf("expected card-0 width to interpolate smoothly from %v to %v", start0.W, end0.W)
+	}
+	if abs32(end0.W-360) > 2 || end1.X < end0.X+end0.W+10 {
+		t.Fatalf("unexpected settled 2-col layout: end0=%v end1=%v", end0, end1)
+	}
+
+	// Widen back across 2 -> 3 columns: width must smoothly narrow rather than snap.
+	tt.Resize(880, 600)
+	tt.Resize(900, 600)
+	tt.Advance(100 * time.Millisecond)
+	midWiden0, _ := tt.Find("card-0")
+	midWiden1, _ := tt.Find("card-1")
+	if !(midWiden0.W < end0.W-4 && midWiden0.W > 296) {
+		t.Fatalf("expected card-0 width to narrow gradually on 2->3 resize: start=%v mid=%v", end0.W, midWiden0.W)
+	}
+	if midWiden1.X < midWiden0.X+midWiden0.W+8 {
+		t.Fatalf("cards 0 and 1 overlapped during 2->3 resize: c0=%v c1=%v", midWiden0, midWiden1)
+	}
+	tt.Advance(500 * time.Millisecond)
+	if tt.Animating() {
+		t.Fatalf("expected flipGrid animations to settle after resize")
+	}
+}
+
+func TestConnectivityIdleStopsLoopAnimations(t *testing.T) {
+	m, tt := ctyBench(t, tools.CategoryGeneral, "", false)
+	s := m.cty.ensure()
+	s.ips = map[string]*exitIP{
+		"global":   {info: &tools.IPInfo{Country: "US", CountryCode: "US", IP: "1.1.1.1"}},
+		"domestic": {info: &tools.IPInfo{Country: "CN", CountryCode: "CN", IP: "2.2.2.2"}},
+	}
+	s.bumpIps()
+	s.view = ctyUnlock
+	s.viewSig.Set(ctyUnlock)
+	s.sitesBusy = false
+	s.bumpSites()
+	s.unlocks = tools.UnlockList(nil, nil)
+	s.checking = map[string]bool{"openai": true}
+	s.bumpUnlocks()
+	tt.Frame()
+	tt.Advance(400 * time.Millisecond)
+	if !tt.Animating() {
+		t.Fatalf("expected checking spinner loop to animate while checking")
+	}
+
+	s.checking = map[string]bool{}
+	s.bumpUnlocks()
+	tt.Frame()
+	tt.Advance(600 * time.Millisecond)
+	if tt.Animating() {
+		t.Fatalf("expected no background loop animations when connectivity unlock page is idle")
+	}
+}

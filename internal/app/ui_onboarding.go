@@ -459,7 +459,10 @@ func (m *mainUI) onboardingView() {
 					style.Height(34), style.Justify(style.Center), style.Align(style.Center),
 					style.Opacity(o.chromeSig),
 					style.X(func() float32 { return pullAnim.Get() * 0.6 }),
-				)
+				).ChildExit(style.Dynamic(func() style.Attr {
+					sd := ui.Untrack(sdFn)
+					return style.Of(style.X(-20*sd), style.Opacity(0))
+				}))
 				props.Children(func() {
 					ui.Show(func() bool { return o.stepSig.Get() == 1 && o.wordsSig.Get() }, func() {
 						sd := ui.Untrack(sdFn)
@@ -499,7 +502,10 @@ func (m *mainUI) onboardingView() {
 					style.Width(cwFn), style.Height(112),
 					style.Opacity(o.chromeSig),
 					style.X(func() float32 { return pullAnim.Get() * 0.8 }),
-				)
+				).ChildExit(style.Dynamic(func() style.Attr {
+					sd := ui.Untrack(sdFn)
+					return style.Of(style.X(-24*sd), style.Opacity(0))
+				}))
 				words.Children(func() {
 					ui.Show(o.wordsSig, func() {
 						ui.DynamicOn(o.stepSig.Get, func(step int) {

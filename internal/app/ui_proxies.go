@@ -234,7 +234,7 @@ func (m *mainUI) proxiesView() {
 
 	// A group another page pointed to, such as the target of a rule: show
 	// it, and light its tile up for a moment.
-	ui.Watch(func() string {
+	focusTargetFn := func() string {
 		f := s.focusSig.Get()
 		if f == "" {
 			return ""
@@ -243,7 +243,8 @@ func (m *mainUI) proxiesView() {
 			return f
 		}
 		return ""
-	}, func(target, _ string) {
+	}
+	applyFocus := func(target string) {
 		if target == "" {
 			return
 		}
@@ -253,7 +254,15 @@ func (m *mainUI) proxiesView() {
 		s.dial.Set(target)
 		s.flashAt = c.Now()
 		s.flash.Set(target)
+	}
+	ui.Watch(focusTargetFn, func(target, _ string) {
+		applyFocus(target)
 	})
+	if target := ui.Untrack(focusTargetFn); target != "" {
+		c.Post(func() {
+			applyFocus(target)
+		})
+	}
 	ui.Effect(func() {
 		if s.flash.Get() == "" {
 			return
@@ -579,12 +588,18 @@ func (m *mainUI) groupTile(gFn func() *ProxyGroup, onFn func() bool) ui.Element 
 
 	flashing := func() bool { return s.flash.Get() == name }
 	flashPulse := ui.NewSignal[float32](0)
-	ui.Watch(flashing, func(on, _ bool) {
-		if !on {
-			flashPulse.Set(0)
+	var flashLoop *ui.FrameLoop
+	ui.OnCleanup(func() {
+		if flashLoop != nil {
+			flashLoop.Stop()
+		}
+	})
+	startFlash := func() {
+		if flashLoop != nil {
+			flashLoop.Start()
 			return
 		}
-		loop := ui.OnFrame(func(f ui.Frame) bool {
+		flashLoop = ui.OnFrame(func(f ui.Frame) bool {
 			if s.flash.Peek() != name {
 				flashPulse.Set(0)
 				return false
@@ -596,8 +611,7 @@ func (m *mainUI) groupTile(gFn func() *ProxyGroup, onFn func() bool) ui.Element 
 			flashPulse.Set(k)
 			return true
 		})
-		ui.OnCleanup(func() { loop.Stop() })
-	})
+	}
 
 	b := ui.ButtonBase().Key(name).Style(
 		style.Direction(style.Vertical), style.Padding(12, 14), style.Gap(8), style.Radius(tileRadius),
@@ -618,13 +632,25 @@ func (m *mainUI) groupTile(gFn func() *ProxyGroup, onFn func() bool) ui.Element 
 	).Label(name)
 	pressable(b)
 	b.OnHover(hot.Set)
-	ui.Watch(flashing, func(on, _ bool) {
-		if on {
-			c.Post(func() {
+	scrollFlash := func() {
+		c.Post(func() {
+			if s.flash.Peek() == name {
 				b.ScrollIntoView(ui.ScrollIntoViewOptions{Animation: &ui.Smooth})
-			})
+			}
+		})
+	}
+	ui.Watch(flashing, func(on, _ bool) {
+		if !on {
+			flashPulse.Set(0)
+			return
 		}
+		startFlash()
+		scrollFlash()
 	})
+	if ui.Untrack(flashing) {
+		startFlash()
+		scrollFlash()
+	}
 
 	nowFn := func() string {
 		g := gFn()

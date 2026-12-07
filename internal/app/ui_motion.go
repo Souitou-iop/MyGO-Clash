@@ -388,13 +388,18 @@ const flipDur = 320 * time.Millisecond
 
 type gridFlipCell struct {
 	box        ui.Element
+	anim       *ui.Animated
 	offX, offY *ui.Animated
+	fromW      float32
+	cols       int
+	col, span  int
 	lastH      float32
 }
 
 type gridFlipTarget[K comparable] struct {
-	key  K
-	x, y float32
+	key       K
+	col, span int
+	x, y, w   float32
 }
 
 type gridSpanCell[K comparable] struct {
@@ -404,24 +409,28 @@ type gridSpanCell[K comparable] struct {
 
 // gridFlip glides cells of a responsive grid across column-count and order
 // changes, including during live window resizes where built-in Transition
-// suppresses Position/Size animations.
+// suppresses Position/Size animations. CSS Grid keeps natural heights while
+// offX/offY (via LivePose) and animated width interpolate smoothly together.
 type gridFlip[K comparable] struct {
-	c     *ui.Context
-	wrap  ui.Element
-	grid  ui.Element
-	gap   float32
-	wrapH *ui.Animated
-	cells map[K]*gridFlipCell
+	c        *ui.Context
+	wrap     ui.Element
+	grid     ui.Element
+	gridSize ui.Reader[ui.Size]
+	gap      float32
+	wrapH    *ui.Animated
+	cells    map[K]*gridFlipCell
 }
 
 func newGridFlip[K comparable](wrap, grid ui.Element, gap float32) *gridFlip[K] {
+	gridSize := grid.Size()
 	g := &gridFlip[K]{
-		c:     ui.Current(),
-		wrap:  wrap,
-		grid:  grid,
-		gap:   gap,
-		wrapH: ui.NewAnimated(0, ui.Animation{Duration: flipDur, Ease: easeStd}),
-		cells: map[K]*gridFlipCell{},
+		c:        ui.Current(),
+		wrap:     wrap,
+		grid:     grid,
+		gridSize: gridSize,
+		gap:      gap,
+		wrapH:    ui.NewAnimated(0, ui.Animation{Duration: flipDur, Ease: easeStd}),
+		cells:    map[K]*gridFlipCell{},
 	}
 	wrap.Style(style.Height(func() style.Length {
 		if g.wrapH.Settled() {
@@ -429,21 +438,70 @@ func newGridFlip[K comparable](wrap, grid ui.Element, gap float32) *gridFlip[K] 
 		}
 		return style.Px(g.wrapH.Get())
 	}))
-	gridSize := grid.Size()
 	ui.Watch(func() float32 { return gridSize.Get().Height }, func(h, _ float32) {
-		if !g.wrapH.Settled() && h > 0 {
+		if !g.wrapH.Settled() && h > 0 && abs32(h-g.wrapH.Target()) > 0.5 {
 			g.wrapH.Set(h)
 		}
 	})
 	return g
 }
 
+func (g *gridFlip[K]) cellGeom(totalCols, col, span int, width float32) (x, w float32) {
+	totalCols = max(totalCols, 1)
+	span = max(span, 1)
+	colW := (width - float32(totalCols-1)*g.gap) / float32(totalCols)
+	w = colW*float32(span) + g.gap*float32(span-1)
+	x = float32(col) * (colW + g.gap)
+	if g.c.Direction() == ui.RightToLeft {
+		x = width - x - w
+	}
+	return x, w
+}
+
+func (g *gridFlip[K]) liveWidth() float32 {
+	if gw := g.gridSize.Get().Width; gw > 0 {
+		return gw
+	}
+	return ui.Untrack(func() float32 {
+		if gw := g.grid.LayoutBounds().W; gw > 0 {
+			return gw
+		}
+		return g.wrap.LayoutBounds().W
+	})
+}
+
+func (g *gridFlip[K]) curCellWidth(fc *gridFlipCell, fallbackW, gridW float32) float32 {
+	if fc.anim.Settled() {
+		return fallbackW
+	}
+	if gridW <= 0 {
+		gridW = g.wrap.LayoutBounds().W
+	}
+	_, tgtW := g.cellGeom(fc.cols, fc.col, fc.span, gridW)
+	return fc.fromW + (tgtW-fc.fromW)*fc.anim.Peek()
+}
+
 func (g *gridFlip[K]) attach(key K, box ui.Element) {
 	anim := ui.Animation{Duration: flipDur, Ease: easeStd}
+	prog := ui.NewAnimated(1, anim)
 	offX := ui.NewAnimated(0, anim)
 	offY := ui.NewAnimated(0, anim)
-	box.Style(ui.LivePose(ui.AnimatedPose{X: offX, Y: offY}))
-	fc := &gridFlipCell{box: box, offX: offX, offY: offY}
+	fc := &gridFlipCell{box: box, anim: prog, offX: offX, offY: offY, cols: 1, span: 1}
+	box.Style(
+		ui.LivePose(ui.AnimatedPose{X: offX, Y: offY}),
+		style.Width(func() style.Length {
+			if fc.anim.Settled() {
+				return style.Auto
+			}
+			p := fc.anim.Get()
+			gw := g.liveWidth()
+			if gw <= 0 {
+				return style.Auto
+			}
+			_, tgtW := g.cellGeom(fc.cols, fc.col, fc.span, gw)
+			return style.Px(fc.fromW + (tgtW-fc.fromW)*p)
+		}),
+	)
 	g.cells[key] = fc
 	ui.OnCleanup(func() {
 		if g.cells[key] == fc {
@@ -485,7 +543,6 @@ func (g *gridFlip[K]) glideUniform(keys []K, cols int) {
 	if wb.W <= 0 || cols <= 0 || len(keys) == 0 {
 		return
 	}
-	cellW := (wb.W - float32(cols-1)*g.gap) / float32(cols)
 	avgH := g.avgHeight(keys)
 	targets := make([]gridFlipTarget[K], 0, len(keys))
 	var rowTop float32
@@ -495,15 +552,19 @@ func (g *gridFlip[K]) glideUniform(keys []K, cols int) {
 		for col, idx := 0, rowStart; idx < rowEnd; col, idx = col+1, idx+1 {
 			k := keys[idx]
 			rowH = max(rowH, g.cellHeight(k, avgH))
+			x, w := g.cellGeom(cols, col, 1, wb.W)
 			targets = append(targets, gridFlipTarget[K]{
-				key: k,
-				x:   float32(col) * (cellW + g.gap),
-				y:   rowTop,
+				key:  k,
+				col:  col,
+				span: 1,
+				x:    x,
+				y:    rowTop,
+				w:    w,
 			})
 		}
 		rowTop += rowH + g.gap
 	}
-	g.apply(targets, max(0, rowTop-g.gap))
+	g.apply(targets, cols, max(0, rowTop-g.gap))
 }
 
 func (g *gridFlip[K]) glideSpans(rows [][]gridSpanCell[K], totalCols int) {
@@ -518,7 +579,6 @@ func (g *gridFlip[K]) glideSpans(rows [][]gridSpanCell[K], totalCols int) {
 		}
 	}
 	avgH := g.avgHeight(allKeys)
-	colW := (wb.W - float32(totalCols-1)*g.gap) / float32(totalCols)
 	targets := make([]gridFlipTarget[K], 0, len(allKeys))
 	var rowTop float32
 	for _, r := range rows {
@@ -526,22 +586,30 @@ func (g *gridFlip[K]) glideSpans(rows [][]gridSpanCell[K], totalCols int) {
 		col := 0
 		for _, cell := range r {
 			rowH = max(rowH, g.cellHeight(cell.key, avgH))
+			x, w := g.cellGeom(totalCols, col, cell.span, wb.W)
 			targets = append(targets, gridFlipTarget[K]{
-				key: cell.key,
-				x:   float32(col) * (colW + g.gap),
-				y:   rowTop,
+				key:  cell.key,
+				col:  col,
+				span: cell.span,
+				x:    x,
+				y:    rowTop,
+				w:    w,
 			})
 			col += cell.span
 		}
 		rowTop += rowH + g.gap
 	}
-	g.apply(targets, max(0, rowTop-g.gap))
+	g.apply(targets, totalCols, max(0, rowTop-g.gap))
 }
 
-func (g *gridFlip[K]) apply(targets []gridFlipTarget[K], newH float32) {
+func (g *gridFlip[K]) apply(targets []gridFlipTarget[K], totalCols int, newH float32) {
 	wb := g.wrap.LayoutBounds()
 	if wb.W <= 0 || g.c.Preferences().ReduceMotion {
 		return
+	}
+	gw := g.grid.LayoutBounds().W
+	if gw <= 0 {
+		gw = wb.W
 	}
 	for _, t := range targets {
 		fc := g.cells[t.key]
@@ -553,9 +621,21 @@ func (g *gridFlip[K]) apply(targets []gridFlipTarget[K], newH float32) {
 			continue
 		}
 		fc.lastH = lb.H
-		dx := (lb.X - wb.X) + fc.offX.Peek() - t.x
-		dy := (lb.Y - wb.Y) + fc.offY.Peek() - t.y
-		if abs32(dx) > 0.5 || abs32(dy) > 0.5 {
+		curX := (lb.X - wb.X) + fc.offX.Peek()
+		curY := (lb.Y - wb.Y) + fc.offY.Peek()
+		curW := g.curCellWidth(fc, lb.W, gw)
+		dx := curX - t.x
+		dy := curY - t.y
+		dw := curW - t.w
+		if abs32(dx) > 0.5 || abs32(dy) > 0.5 || abs32(dw) > 0.5 {
+			fc.cols = max(totalCols, 1)
+			fc.col = t.col
+			fc.span = max(t.span, 1)
+			if abs32(dw) > 0.5 || !fc.anim.Settled() {
+				fc.fromW = curW
+				fc.anim.Jump(0)
+				fc.anim.Set(1)
+			}
 			fc.offX.Jump(dx)
 			fc.offY.Jump(dy)
 			fc.offX.Set(0)

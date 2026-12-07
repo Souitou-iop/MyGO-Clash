@@ -57,7 +57,8 @@ func TestFlagOf(t *testing.T) {
 	}
 }
 
-func TestHomeCardsLayoutAndGlideOnResize(t *testing.T) {
+func newDashTestApp(t *testing.T) *App {
+	t.Helper()
 	store, err := config.Load(filepath.Join(t.TempDir(), "settings.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -73,6 +74,11 @@ func TestHomeCardsLayoutAndGlideOnResize(t *testing.T) {
 		syncer:   &syncer{state: &cloudsync.State{DeviceID: "test"}},
 	}
 	a.syncer.a = a
+	return a
+}
+
+func TestHomeCardsLayoutAndGlideOnResize(t *testing.T) {
+	a := newDashTestApp(t)
 
 	m := &mainUI{a: a, page: "home"}
 	m.st = config.Defaults()
@@ -120,5 +126,65 @@ func TestHomeCardsLayoutAndGlideOnResize(t *testing.T) {
 	}
 	if !(midTS.Y > rTS.Y+1 && midTS.Y < endTS.Y-1) || !(midTS.X < rTS.X-1 && midTS.X > endTS.X+1) {
 		t.Fatalf("Tailscale jumped instead of gliding on resize: start=%v mid=%v end=%v", rTS, midTS, endTS)
+	}
+}
+
+func TestHomeSheetNodeKeysGlidesOnResize(t *testing.T) {
+	a := newDashTestApp(t)
+
+	m := &mainUI{a: a, page: "home"}
+	m.st = config.Defaults()
+	m.st.Theme = "light"
+	m.home.view = ProxiesView{
+		Groups: []ProxyGroup{{
+			Name: "Proxy",
+			Type: "Selector",
+			Now:  "Node-A",
+			All: []ProxyItem{
+				{Name: "Node-A", Delay: 40},
+				{Name: "Node-B", Delay: 50},
+				{Name: "Node-C", Delay: 60},
+				{Name: "Node-D", Delay: 70},
+			},
+		}},
+	}
+
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		m.frame++
+		m.pal = mainPalette(false, false, "", "")
+		m.ensure()
+		c.SetTheme(m.pal.Theme)
+		winSize := c.Size()
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			m.nodeKeys("exit", true, func() string { return "Node-A" }, func() float32 { return winSize.Get().Width })
+		})
+	}, 620, 400)
+	tt.Frame()
+	tt.Advance(500 * time.Millisecond)
+
+	startC, ok := tt.Find("Node-C")
+	if !ok {
+		t.Fatalf("missing Node-C")
+	}
+
+	// Cross from 3 cols (>= 548px) down to 2 cols (~420px).
+	tt.Resize(440, 400)
+	tt.Resize(430, 400)
+	tt.Advance(90 * time.Millisecond)
+	midA, _ := tt.Find("Node-A")
+	midB, _ := tt.Find("Node-B")
+	midC, _ := tt.Find("Node-C")
+	tt.Advance(500 * time.Millisecond)
+	endC, _ := tt.Find("Node-C")
+
+	if !(endC.Y > startC.Y+20 && endC.X < startC.X-50) {
+		t.Fatalf("Node-C did not wrap to row 2 at 430px: start=%v end=%v", startC, endC)
+	}
+	if !(midC.Y > startC.Y+1 && midC.Y < endC.Y-1) || !(midC.X < startC.X-1 && midC.X > endC.X+1) {
+		t.Fatalf("Node-C jumped instead of gliding on sheet resize: start=%v mid=%v end=%v", startC, midC, endC)
+	}
+	if midB.X < midA.X+midA.W-2 {
+		t.Fatalf("Node-A and Node-B overlapped horizontally during resize: a=%v b=%v", midA, midB)
 	}
 }

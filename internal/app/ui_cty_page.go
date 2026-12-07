@@ -471,26 +471,33 @@ func (m *mainUI) ctyTiles() {
 	})
 }
 
-func pulseWhen(active func() bool) *ui.Animated {
+func loopWhen(period time.Duration, ease ui.Easing, opts ui.KeyframeOptions, active func() bool) *ui.Animated {
 	c := ui.Current()
-	pulse := ui.NewAnimated(0, ui.Animation{})
-	frames := []ui.Keyframe{{Value: 0}, {At: time.Second, Value: 1, Ease: ui.Bounce(ui.EaseInOut)}}
-	opts := ui.KeyframeOptions{Repeat: ui.RepeatForever, NonMotion: true}
+	anim := ui.NewAnimated(0, ui.Animation{})
+	frames := []ui.Keyframe{{Value: 0}, {At: max(period, time.Millisecond), Value: 1, Ease: ease}}
 	alive := true
 	ui.OnCleanup(func() { alive = false })
 	c.Post(func() {
 		if alive && ui.Untrack(active) {
-			pulse.Play(frames, opts)
+			anim.Play(frames, opts)
 		}
 	})
 	ui.Watch(active, func(on, _ bool) {
 		if on {
-			pulse.Play(frames, opts)
+			anim.Play(frames, opts)
 		} else {
-			pulse.Jump(0)
+			anim.Jump(0)
 		}
 	})
-	return pulse
+	return anim
+}
+
+func pulseWhen(active func() bool) *ui.Animated {
+	return loopWhen(time.Second, ui.Bounce(ui.EaseInOut), ui.KeyframeOptions{Repeat: ui.RepeatForever, NonMotion: true}, active)
+}
+
+func spinWhen(active func() bool) *ui.Animated {
+	return loopWhen(time.Second, ui.Linear, ui.KeyframeOptions{Repeat: ui.RepeatForever}, active)
 }
 
 func (m *mainUI) ctyMask(v string) string {
@@ -1112,7 +1119,7 @@ func (m *mainUI) sitesDetail(running any) {
 						}
 						return ""
 					}
-					pulse := ui.Loop(time.Second, ui.Bounce(ui.EaseInOut))
+					pulse := pulseWhen(func() bool { return stateFn() == "pending" })
 					ui.DynamicOn(stateFn, func(st string) {
 						switch st {
 						case "failed":
@@ -1651,7 +1658,7 @@ func (m *mainUI) unlockDetail(running any) {
 						}
 						bgAnim := ui.AnimateColorTo(func() style.Color { bg, _, _, _ := lookFn(); return bg }, ui.Animation{Duration: 200 * time.Millisecond})
 						fgAnim := ui.AnimateColorTo(func() style.Color { _, fg, _, _ := lookFn(); return fg }, ui.Animation{Duration: 200 * time.Millisecond})
-						spin := ui.Loop(time.Second, ui.Linear)
+						spin := spinWhen(func() bool { st, _, _ := infoFn(); return st == "checking" })
 						badge := ui.Row().Key("badge").Style(
 							style.Height(22), style.Padding(0, 8), style.Gap(5), style.Radius(11),
 							style.Background(bgAnim.Get), style.Align(style.Center), style.NoShrink(true),

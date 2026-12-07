@@ -1335,10 +1335,13 @@ func (m *mainUI) nodeKeys(sheetKey string, hero bool, nowFn func() string, w any
 	h, d := &m.home, &m.dash
 	h.ensure()
 	d.ensure()
-	colsFn := func() int {
-		avail := readFloat(w)
-		if avail >= 760 {
-			avail = avail - min(420, avail*0.42) - 18
+	colsFor := func(width float32) int {
+		avail := width
+		if avail <= 0 {
+			avail = ui.Untrack(func() float32 { return readFloat(w) })
+			if avail >= 760 {
+				avail = avail - min(420, avail*0.42) - 18
+			}
 		}
 		return max(2, int((avail+10)/(176+10)))
 	}
@@ -1371,23 +1374,18 @@ func (m *mainUI) nodeKeys(sheetKey string, hero bool, nowFn func() string, w any
 		return items
 	}, nil)
 	grid := func(key string, itemsFn func() []*ProxyItem) {
-		ui.Box().Key(key).Style(
-			style.Gap(10),
-			style.Columns(func() style.TrackList { return style.Repeat(colsFn(), style.Fr(1)) }),
-			style.NoShrink(true),
-		).Children(func() {
-			ui.For(itemsFn, func(it *ProxyItem) string { return it.Name }, func(initIt *ProxyItem) {
-				name := initIt.Name
-				itemDelayFn := func() int {
-					for _, x := range sortedMemo.Get() {
-						if x.Name == name {
-							return delayOf(x)
-						}
+		flipGrid(m, key, 10, colsFor, gridNodeMotion, itemsFn, func(it *ProxyItem) string { return it.Name }, func(initIt *ProxyItem, box ui.Element) {
+			name := initIt.Name
+			itemDelayFn := func() int {
+				for _, x := range sortedMemo.Get() {
+					if x.Name == name {
+						return delayOf(x)
 					}
-					return delayOf(initIt)
 				}
+				return delayOf(initIt)
+			}
+			box.Children(func() {
 				tile, _ := m.nodeTile(name, initIt, itemDelayFn, func() bool { return name == nowFn() }, h.testingSig)
-				tile.Style(reflow)
 				tile.OnClick(func() {
 					g := m.sheetGroup(sheetKey)
 					if g != nil && name != nowFn() && g.Type == "Selector" {

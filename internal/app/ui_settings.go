@@ -449,7 +449,13 @@ func (m *mainUI) settingsView() {
 		})
 	})
 	// A tab comes in from the side of the tabs it lies on.
-	host := ui.Box().Key("settings-tabs").Style(style.Grow(1), style.Basis(0), style.MinHeight(0))
+	host := ui.Box().Key("settings-tabs").Style(style.Grow(1), style.Basis(0), style.MinHeight(0)).ChildExit(style.Dynamic(func() style.Attr {
+		dx := 14 * s.tabDir
+		if c.Direction() == ui.RightToLeft {
+			dx = -dx
+		}
+		return style.Of(style.X(-dx), style.Opacity(0))
+	}))
 	host.Children(func() {
 		ui.DynamicOn(m.settingsTabRead, func(tab string) {
 			if tab == "" {
