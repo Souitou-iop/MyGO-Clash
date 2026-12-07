@@ -2,6 +2,17 @@
 
 The section of each version is what the app's update window shows.
 
+## 1.2.1
+
+小修复：修复窗口跨列断点缩放时网格卡片的横向重叠与宽度突变，以及首页抽屉、连通性、引导与设置切页中的动画细节问题。/ A bugfix release: fixes horizontal overlap and width snapping in grid reflows during window resizes, along with animation issues across the home sheet, connectivity page, onboarding, proxies, and settings.
+
+### 🐛 修复 / Fixes
+
+- 修复订阅、代理、首页与连通性页的响应式网格在跨列断点缩放（如 3 列与 2 列互切）时卡片宽度瞬间跳变、第 2 张卡片横向压叠第 1 张卡片的问题，宽度与位置现在同步平滑插值 / Fixes responsive grids on Profiles, Proxies, Home, and Connectivity snapping card widths and overlapping horizontally across column-count breakpoints (such as 3 ↔ 2 columns); widths and positions now interpolate smoothly together
+- 修复首页节点抽屉在缩放窗口时网格砖直接跳变、不随列数变化平滑滑动的问题 / Fixes proxy node tiles in the Home sheet snapping instead of gliding when resizing across column counts
+- 修复连通性页在空闲状态下侧栏指示点与解锁徽章动画循环仍在后台按帧唤醒的问题 / Fixes idle category dots and unlock check spinners on the Connectivity page continuing to tick background animation frames when inactive
+- 修复设置页签、引导页与 WebDAV 同步向导来回切换时退场方向反向或步骤纵向堆叠跳动，以及从其他页面跳转到代理分组时高亮闪烁漏触发的问题 / Fixes reversed exit slide directions in Settings tabs, Onboarding, and the WebDAV sync wizard, and ensures group flash highlights trigger reliably when jumping to Proxies from another page
+
 ## 1.2.0
 
 小版本：升级内置 MyGo 框架至 1.0.0-beta.4，界面全面切换为信号驱动与细粒度更新，修复 Windows 托盘图标异常并恢复窗口缩放与连通性测试动画。/ A small release: updates the built-in MyGo framework to 1.0.0-beta.4 with signal-driven UI updates, fixes the Windows tray icon corruption, and restores window-resize and connectivity animations.
