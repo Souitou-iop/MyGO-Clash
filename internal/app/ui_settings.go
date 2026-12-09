@@ -462,7 +462,7 @@ func (m *mainUI) settingsView() {
 				tab = settingsTabs[0]
 			}
 			dx := 14 * s.tabDir
-			if c.Direction() == ui.RightToLeft {
+			if ui.Untrack(func() ui.Direction { return c.Direction() }) == ui.RightToLeft {
 				dx = -dx
 			}
 			ui.ScrollView().Key("settings-"+tab).TrackScroll(m.keepScroll("settings-"+tab)).Style(

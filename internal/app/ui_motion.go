@@ -127,7 +127,7 @@ func pressable(b ui.Element) ui.Element {
 // enterPose poses e at from on mount and animates it to its resting pose.
 func enterPose(e ui.Element, from style.Transform, a ui.Animation) {
 	c := ui.Current()
-	if c.Preferences().ReduceMotion {
+	if ui.Untrack(func() bool { return c.Preferences().ReduceMotion }) {
 		return
 	}
 	sc := from.Scale
@@ -305,19 +305,21 @@ func b2f(b bool) float32 {
 // the side, and slides out and folds as it goes, the others closing up.
 func (m *mainUI) toasts() {
 	c := ui.Current()
-	dir := float32(1)
-	if c.Direction() == ui.RightToLeft {
-		dir = -1
-	}
-	motion := style.Of(
-		ui.Animate(&ui.Transition{
-			Position:     true,
-			Animation:    ui.Animation{Duration: 200 * time.Millisecond, Ease: easeOut},
-			ExitDuration: 260 * time.Millisecond,
-		}),
-		style.Enter(style.Opacity(0), style.X(16*dir)),
-		style.Exit(style.Opacity(0), style.X(16*dir), style.Collapse(true)),
-	)
+	motion := style.Dynamic(func() style.Attr {
+		dir := float32(1)
+		if c.Direction() == ui.RightToLeft {
+			dir = -1
+		}
+		return style.Of(
+			ui.Animate(&ui.Transition{
+				Position:     true,
+				Animation:    ui.Animation{Duration: 200 * time.Millisecond, Ease: easeOut},
+				ExitDuration: 260 * time.Millisecond,
+			}),
+			style.Enter(style.Opacity(0), style.X(16*dir)),
+			style.Exit(style.Opacity(0), style.X(16*dir), style.Collapse(true)),
+		)
+	})
 	ui.ToastViewportBase(func(viewport ui.Element) {
 		viewport.Style(style.Padding(16), style.Align(style.End), style.Gap(8))
 	}, func(t ui.ToastParts) {

@@ -72,7 +72,7 @@ func readList[T any](v any) []T {
 // whose list opens and closes with a motion.
 func dropdown[V ui.ListValue[string]](selected *ui.Signal[string], options V) ui.Element {
 	c := ui.Current()
-	t := c.Theme()
+	t := ui.Untrack(func() *ui.Theme { return c.Theme() })
 	open := ui.NewSignal(false)
 	sel := ui.SelectBaseOpen(selected, open)
 	b := sel.Trigger

@@ -148,7 +148,7 @@ func (m *mainUI) connectivityView() {
 		m.ctyTiles()
 		ui.DynamicOn(s.viewSig.Get, func(view int) {
 			dx := float32(16 * s.viewDir)
-			if c.Direction() == ui.RightToLeft {
+			if ui.Untrack(func() ui.Direction { return c.Direction() }) == ui.RightToLeft {
 				dx = -dx
 			}
 			detail := ui.Column().Key(fmt.Sprint("detail-", view)).Style(

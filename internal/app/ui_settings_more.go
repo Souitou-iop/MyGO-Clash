@@ -1288,7 +1288,7 @@ func (m *mainUI) syncSetupDialog() {
 					if step == 1 {
 						dir = -1
 					}
-					if c.Direction() == ui.RightToLeft {
+					if ui.Untrack(func() ui.Direction { return c.Direction() }) == ui.RightToLeft {
 						dir = -dir
 					}
 					ui.Column().Key(step).Style(
