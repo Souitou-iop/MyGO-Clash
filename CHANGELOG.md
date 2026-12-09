@@ -2,6 +2,20 @@
 
 The section of each version is what the app's update window shows.
 
+## 1.2.2
+
+小修复：升级内置 MyGo 框架至 1.0.0-beta.10，跟进更严格的响应式读取检查，并带来 Windows 启动、触控板滚动与下拉筛选等原生界面修复。/ A bugfix release: updates the built-in MyGo framework to 1.0.0-beta.10, adapts to its stricter reactive-read checks, and brings native UI fixes for Windows launch, precision touchpad scrolling and dropdown filtering.
+
+### 🐛 修复 / Fixes
+
+- 修复 Toast 在切换为 RTL 语言后进出场方向不随界面方向更新的问题；主题、界面方向与减少动态效果偏好的一次性读取改为显式 `ui.Untrack`，避免被误判为响应式依赖 / Fixes toast enter and exit directions not following a switch to an RTL language; one-shot reads of theme, direction and reduce-motion preferences now use explicit `ui.Untrack` so they are not mistaken for reactive dependencies
+- 随框架升级修复 Windows 启动时首帧前短暂白屏、Windows 10 隐藏标题栏窗口边缘白线，以及精确触控板双指滚动按鼠标滚轮刻度跳动的问题 / With the framework update, fixes the brief white flash before the first frame on Windows launch, the white edge line on Windows 10 windows with a hidden title bar, and precision touchpad two-finger scrolling moving by mouse-wheel notches
+- 修复已移除元素中的绑定继续运行、列表/菜单/滚动与文本编辑器交互的若干回归，并加快下拉框、选择器与自动补全在大量选项下的筛选 / Fixes removed elements' bindings still running and several regressions in lists, menus, scrolling and the text editor, and makes dropdown, select and autocomplete filtering faster with large option sets
+
+### 🔧 其他 / Other
+
+- 底层 MyGo UI 框架由 `1.0.0-beta.4` 升级至 `1.0.0-beta.10`，连续跟进 6 个稳定性版本；连通性测试方块脉冲已按 `v1.1.1`、`1.0.0-beta.4`、`1.0.0-beta.10` 三版同机逐帧对比，亮度与节奏一致 / Upgrades the underlying MyGo UI framework from `1.0.0-beta.4` to `1.0.0-beta.10` across six stability releases; the connectivity test block pulse was compared frame by frame across v1.1.1, 1.0.0-beta.4 and 1.0.0-beta.10 on the same machine, with the same brightness and cadence
+
 ## 1.2.1
 
 小修复：修复窗口跨列断点缩放时网格卡片的横向重叠与宽度突变，以及首页抽屉、连通性、引导与设置切页中的动画细节问题。/ A bugfix release: fixes horizontal overlap and width snapping in grid reflows during window resizes, along with animation issues across the home sheet, connectivity page, onboarding, proxies, and settings.
