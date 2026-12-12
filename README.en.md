@@ -145,7 +145,7 @@ Download the latest release from the [Releases](https://github.com/Souitou-iop/M
 
 | System | Package | Updates |
 |---|---|---|
-| macOS 12+ (Apple Silicon / Intel) | `.dmg` | Built in |
+| macOS 13+ (Apple Silicon / Intel) | `.dmg` | Built in |
 | Windows 10/11 (x64 / ARM64) | `Setup.exe` installer | Built in |
 | Linux (x64 / ARM64) | `.tar.gz` with `install.sh`, which installs in `~/.local` | Built in |
 | Debian / Ubuntu | `.deb` | By the package manager |

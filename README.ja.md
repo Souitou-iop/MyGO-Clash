@@ -102,7 +102,7 @@ claude mcp add mygo-clash -- /Applications/MyGO-Clash.app/Contents/MacOS/MyGO-Cl
 
 | システム | パッケージ | アップデート |
 |---|---|---|
-| macOS 12 以降（Apple シリコン / Intel） | `.dmg` | アプリ内で自動 |
+| macOS 13 以降（Apple シリコン / Intel） | `.dmg` | アプリ内で自動 |
 | Windows 10/11（x64 / ARM64） | インストーラー `Setup.exe` | アプリ内で自動 |
 | Linux（x64 / ARM64） | `.tar.gz` と `install.sh`（`~/.local` にインストール） | アプリ内で自動 |
 | Debian / Ubuntu | `.deb` | パッケージマネージャー |

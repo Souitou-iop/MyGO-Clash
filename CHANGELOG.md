@@ -2,6 +2,18 @@
 
 The section of each version is what the app's update window shows.
 
+## 1.2.3
+
+**系统要求 / System requirements**
+
+- macOS 最低版本从 12 调整为 13（Ventura），与当前 Go 运行时要求一致。/ The minimum macOS version changes from 12 to 13 (Ventura) to match the current Go runtime.
+
+### 🐛 修复 / Fixes
+
+- mihomo 升级至 1.19.35，修复导入带端口跳跃的 Hysteria2 IPv6 链接时丢失节点、XHTTP 复用过期连接，以及 Linux 进程规则偶尔匹配失败的问题。/ Updates mihomo to 1.19.35 to fix dropped IPv6 Hysteria2 links with port hopping, reuse of expired XHTTP connections and intermittent process rule mismatches on Linux.
+- MyGo 升级至 1.0.0-beta.12，修复列表刷新时滚动位置丢失和 macOS 重新连接显示器后窗口冻结的问题。/ Updates MyGo to 1.0.0-beta.12 to preserve scroll position when lists refresh and fix frozen windows after reconnecting a display on macOS.
+- 更新器签名现覆盖应用标识和文件信息，并保留旧版客户端需要的 Ed25519 摘要签名。/ Update signatures now cover the app identity and file metadata while retaining the Ed25519 digest signature required by older clients.
+
 ## 1.2.2
 
 小修复：升级内置 MyGo 框架至 1.0.0-beta.10，跟进更严格的响应式读取检查，并带来 Windows 启动、触控板滚动与下拉筛选等原生界面修复。/ A bugfix release: updates the built-in MyGo framework to 1.0.0-beta.10, adapts to its stricter reactive-read checks, and brings native UI fixes for Windows launch, precision touchpad scrolling and dropdown filtering.

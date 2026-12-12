@@ -145,7 +145,7 @@ Claude Desktop、Cursor 等客户端用 JSON 配置：
 
 | 系统 | 安装包 | 自动更新 |
 |---|---|---|
-| macOS 12+（Apple Silicon / Intel） | `.dmg` | 支持 |
+| macOS 13+（Apple Silicon / Intel） | `.dmg` | 支持 |
 | Windows 10/11（x64 / ARM64） | 安装程序 `Setup.exe` | 支持 |
 | Linux（x64 / ARM64） | `.tar.gz` 配合 `install.sh`，安装到 `~/.local` | 支持 |
 | Debian / Ubuntu | `.deb` | 由软件包管理器更新 |

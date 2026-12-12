@@ -96,6 +96,21 @@ func TestConvertLinksKeepsRealityMLKEM(t *testing.T) {
 	}
 }
 
+func TestConvertLinksKeepsHysteria2IPv6PortHopping(t *testing.T) {
+	link := "hy2://test@[2001:db8::2]:443,8000-8100/?sni=example.org#IPv6"
+	proxies, skipped := ConvertLinks([]byte(link))
+	if len(skipped) != 0 || len(proxies) != 1 {
+		t.Fatalf("ConvertLinks read %d proxies and skipped %q", len(proxies), skipped)
+	}
+	proxy := proxies[0]
+	if proxy["server"] != "2001:db8::2" || proxy["port"] != "443" || proxy["ports"] != "443,8000-8100" {
+		t.Fatalf("server=%v port=%v ports=%v", proxy["server"], proxy["port"], proxy["ports"])
+	}
+	if _, err := adapter.ParseProxy(proxy); err != nil {
+		t.Fatalf("mihomo rejects the proxy: %v", err)
+	}
+}
+
 func TestDirectRules(t *testing.T) {
 	cases := map[string]string{
 		"CN": "GEOSITE,cn,DIRECT|GEOIP,CN,DIRECT",
