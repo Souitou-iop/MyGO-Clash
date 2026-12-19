@@ -67,17 +67,6 @@
     background: var(--ss-accent);
   }
 
-  /* On a phone the row is an iOS list row: 17pt name, 15pt lines, a 10pt dot */
-  .ss-phone__screen .ss-row {
-    --ss-row-title: 17px;
-    --ss-row-subtitle: 15px;
-    --ss-row-meta: 15px;
-    --ss-row-line: 22px;
-    --ss-row-line-2: 20px;
-    --ss-row-gap: 0px;
-    --ss-row-dot: 10px;
-  }
-
   .ss-row__lead {
     grid-row: 1 / 2;
     grid-column: 1 / 2;

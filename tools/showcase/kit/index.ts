@@ -19,10 +19,6 @@ export type { ClockControl } from './clock'
 // Frames: windows, devices and system surfaces, from real geometry
 export { Window, Bar, Text, Prompt, Caret } from './window'
 export type { WindowProps, BarProps, TextProps, PromptProps } from './window'
-export { Phone, LockScreen, Notification, WALLPAPER } from './phone'
-export type { PhoneProps, PhoneFrame, LockScreenProps, NotificationProps } from './phone'
-export { Keyboard } from './ios'
-export type { KeyboardProps } from './ios'
 export { Thread, Bubble, Stamp, Receipt } from './messages'
 export type { ThreadProps, BubbleProps } from './messages'
 

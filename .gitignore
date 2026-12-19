@@ -8,3 +8,5 @@ mygo_windows_*.syso
 # tracked; the project's own Assets are exports of source/.
 /design/MyGo-Clash.icon/Assets/
 /.codegraph/
+# Local update-signing key pair; never commit the private key.
+/keys/

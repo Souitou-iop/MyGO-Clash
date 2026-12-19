@@ -24,25 +24,11 @@
     letter-spacing: -0.01em;
   }
 
-  /* Inside a phone, messages are at true iOS size */
-  .ss-phone__content .ss-thread {
-    --ss-thread-size: 17px;
-  }
-
-  /* Inside a phone the stamps and receipts scale with the bubbles: a phone
-     keeps them readable (iOS draws them at 11pt, which under a 300px phone
-     falls below 10px on the page) */
-  .ss-phone__content .ss-stamp,
-  .ss-phone__content .ss-receipt {
-    font-size: 14px;
-  }
-
   .ss-thread[data-app="sms"] {
     --ss-me: #34c759;
   }
 
-  .ss-stage[data-theme="dark"] .ss-thread,
-  .ss-phone[data-dark] .ss-thread {
+  .ss-stage[data-theme="dark"] .ss-thread {
     --ss-them: #26252a;
     --ss-them-text: #fff;
   }
