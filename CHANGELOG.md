@@ -2,6 +2,16 @@
 
 The section of each version is what the app's update window shows.
 
+## 1.2.4
+
+小修复：修复窗口顶部标题栏无法拖动窗口，以及 Windows 上右上角通知遮挡最小化、最大化、关闭按钮的问题。/ A bugfix release: fixes the window not dragging from the top title bar and top-right notifications covering the minimize, maximize and close buttons on Windows.
+
+### 🐛 修复 / Fixes
+
+- 修复通知层视口原先占满整宽并拦截窗口顶部命中测试、导致标题栏无法拖动窗口的问题；通知视口改为脱离文档流的角落定位，顶部位置时位于标题栏下方 / Fixes the toast viewport spanning the full width and blocking hit-testing on the window's top band so the title bar could not drag the window; the viewport is now out of flow at a corner, below the title bar for top positions
+- 修复 Windows 上右上角通知遮挡最小化、最大化、关闭按钮的问题；通知现在跟随「通知位置」设置定位，右上角位置避开系统标题栏按钮 / Fixes top-right toasts covering the Windows minimize, maximize and close buttons; toasts now follow the notification position setting, and the top-right position clears the system caption buttons
+- 设置 → 布局 重新提供「通知位置」下拉（右上角 / 左上角 / 右下角 / 左下角），可选择通知显示的角落 / Restores the notification position dropdown in Settings → Layout (top right / top left / bottom right / bottom left) to choose which corner notifications appear in
+
 ## 1.2.3
 
 **系统要求 / System requirements**
