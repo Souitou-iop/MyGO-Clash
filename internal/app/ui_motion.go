@@ -320,8 +320,40 @@ func (m *mainUI) toasts() {
 			style.Exit(style.Opacity(0), style.X(16*dir), style.Collapse(true)),
 		)
 	})
+	// The column sits at a corner, out of the flow: the window's drag
+	// band at the top (and, on Windows, its caption buttons) stays clear,
+	// and with no toast showing the column takes no room and no press.
+	bar := c.TitleBar()
 	ui.ToastViewportBase(func(viewport ui.Element) {
-		viewport.Style(style.Padding(16), style.Align(style.End), style.Gap(8))
+		viewport.Style(style.Dynamic(func() style.Attr {
+			b := bar.Get()
+			sidebar := float32(212)
+			if m.settingsRead().UI.CollapseNav {
+				sidebar = max(68, b.Left+9)
+			}
+			rtl := c.Direction() == ui.RightToLeft
+			pos := m.settingsRead().UI.ToastPosition
+			rightSide := pos == "top-right" || pos == "bottom-right"
+			bottom := pos == "bottom-right" || pos == "bottom-left"
+			// Beside the sidebar the toast steps past it; on the far
+			// side it keeps to the window's edge.
+			offset := float32(16)
+			if rightSide == rtl {
+				offset = sidebar + 16
+			}
+			attrs := []style.Attr{style.Position(style.Absolute), style.Gap(8)}
+			if bottom {
+				attrs = append(attrs, style.Bottom(16))
+			} else {
+				attrs = append(attrs, style.Top(max(b.Height, 44)+8))
+			}
+			if rightSide {
+				attrs = append(attrs, style.Right(offset))
+			} else {
+				attrs = append(attrs, style.Left(offset))
+			}
+			return style.Of(attrs...)
+		}))
 	}, func(t ui.ToastParts) {
 		icon, col := icInfo, m.cAccentFg
 		switch t.Type {

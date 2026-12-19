@@ -712,6 +712,11 @@ func (m *mainUI) layoutDialog() {
 					selRow(m, "cols", locales.SettingsProxyColumns, locales.SettingsProxyColumnsHint, func() int { return m.settingsRead().UI.ProxyColumns }, cols, func() []string {
 						return []string{locales.SettingsAuto(), "1", "2", "3", "4", "5", "6"}
 					}, "ui.proxyColumns", 110)
+					selRow(m, "toastPos", locales.SettingsToastPosition, "", func() string { return m.settingsRead().UI.ToastPosition },
+						[]string{"top-right", "top-left", "bottom-right", "bottom-left"},
+						func() []string {
+							return []string{locales.SettingsPosTopRight(), locales.SettingsPosTopLeft(), locales.SettingsPosBottomRight(), locales.SettingsPosBottomLeft()}
+						}, "ui.toastPosition", 140)
 					m.swRow("pause", locales.SettingsPauseOnBlur, locales.SettingsPauseOnBlurDesc, func() bool { return m.settingsRead().UI.PauseOnBlur }, "ui.pauseOnBlur")
 				})
 				ui.Text(locales.SettingsNavItems).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(style.Palette.TextMuted))
